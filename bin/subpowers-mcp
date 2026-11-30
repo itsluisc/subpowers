@@ -264,7 +264,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "output_dir": {"type": "string", "description": "Absolute destination directory for slide PNGs, grid JPG, and swipe WEBP."},
+                "output_dir": {"type": "string", "description": "Absolute destination directory for slide PNGs, grid JPG, and swipe WEBP. A finished carousel goes in the media home, not Downloads, the Desktop or a code repo: when ~/.claude/scripts/ve-home exists, use `ve-home carousel <client> \"<Post Name>\" --mkdir` (<media home>/<Client>/Ready To Post/Carousels/<Post Name>/)."},
                 "topic": {"type": "string", "description": "Topic to auto-plan slides via subpowers think (if slides_file and formats_json are omitted)."},
                 "slides_file": {"type": "string", "description": "Absolute path to a slides.txt file (one slide prompt per line; prefix [graphic] for text/diagram slides without a face)."},
                 "formats_json": {"type": "string", "description": "Absolute path to a multi-format JSON spec (1 idea -> N full carousel decks + combined comparison board)."},
