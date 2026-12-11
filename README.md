@@ -146,7 +146,7 @@ For Google images, use `--painter antigravity` on your own subscription. For Hig
 | | ChatGPT | Google (Nano Banana) | Grok | Higgsfield (opt-in) |
 |---|---|---|---|---|
 | You need | a ChatGPT plan with Codex access + `codex login` | a Google AI plan with Antigravity + `agy` signed in | The X Subscription (formerly SuperGrok) + `grok login` | a Higgsfield plan + `higgsfield auth login` |
-| Model | OpenAI's current image model (chosen by OpenAI) | Nano Banana 2 (`gemini-3.1-flash-image`, read back from the job) | Grok Imagine 2.0 (`grok-imagine-image-2.0`); video `grok-imagine-video-1.5` | `nano_banana_2_1` (~1.5 cr), `gpt_image_2_6` (~0.75 cr), `text2image_soul_v2` (~0.12 cr with `--soul-id`), video `seedance_2_5` (~35 cr) |
+| Model | OpenAI's current image model (chosen by OpenAI) | Nano Banana 2 (`gemini-3.1-flash-image`, read back from the job) | Grok Imagine 2.0 (`grok-imagine-image-2.0`); video `grok-imagine-video-1.5` | `nano_banana_3` (~0.5 cr, default), `nano_banana_2_1` (~1.5 cr), `gpt_image_2_6` (~0.75 cr), `text2image_soul_v2` (~0.12 cr with `--soul-id`), video `seedance_2_5` (~35 cr) |
 | Speed (measured) | 30 to 100 s | 20 to 120 s | 35 to 100 s | ~25 s image; 1 to 3 min video |
 | Shapes | square, 3:2, 2:3 exact; others requested | 1:1, 2:3, 3:2, 3:4, 4:3, 9:16, 16:9 | 1:1, 16:9, 9:16, 3:2, 2:3 | model's own list (up to 21:9, 4:5, 5:4) |
 | Reference photos | yes, any number | yes, up to 3 | yes (image edit) | yes (`--image-references` or `--soul-id`) |

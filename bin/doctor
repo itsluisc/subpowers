@@ -186,7 +186,7 @@ else
   hcred="$(python3 -c 'import json,sys;d=json.load(sys.stdin);print(d.get("credits",""), d.get("subscription_plan_type",""))' <<<"$hst" 2>/dev/null || true)"
   if [[ -n "$hcred" ]]; then
     pass "signed in (${hcred#* } plan, ${hcred%% *} credits; browser sign-in, no API key)"
-    info "image = ${HIGGSFIELD_IMAGE_MODEL:-nano_banana_2_1} (cap ${HIGGSFIELD_IMAGE_MAX_CREDITS:-2} cr) | Soul 2.0 ~0.12 cr | video = ${HIGGSFIELD_VIDEO_MODEL:-seedance_2_5} (cap ${HIGGSFIELD_VIDEO_MAX_CREDITS:-40} cr)"
+    info "image = ${HIGGSFIELD_IMAGE_MODEL:-nano_banana_3} (cap ${HIGGSFIELD_IMAGE_MAX_CREDITS:-2} cr) | Soul 2.0 ~0.12 cr | video = ${HIGGSFIELD_VIDEO_MODEL:-seedance_2_5} (cap ${HIGGSFIELD_VIDEO_MAX_CREDITS:-40} cr)"
     info "note: Higgsfield gates free-unlimited (use_unlim) to web / Claude chat / Claude Cowork / ChatGPT; CLI calls always price first"
   else
     info "higgsfield is installed but not signed in -> higgsfield auth login (optional painter)"

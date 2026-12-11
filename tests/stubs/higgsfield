@@ -36,7 +36,7 @@ elif a[:2] == ["soul-id", "wait"]:
     print(json.dumps({"id": sid, "name": "Trained", "type": "soul_2", "status": "completed"}))
 elif a[:2] == ["model", "get"]:
     m = a[2]
-    if m in ("nano_banana_2_1", "gpt_image_2_6"):
+    if m in ("nano_banana_3", "nano_banana_2_1", "gpt_image_2_6"):
         print(json.dumps({"job_type": m, "params": [
             {"name": "aspect_ratio", "enum": ASPECTS}, {"name": "prompt"}, {"name": "resolution", "enum": ["1k", "2k"]}]}))
     elif m in ("text2image_soul_v2", "soul_cinematic"):

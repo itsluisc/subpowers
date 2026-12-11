@@ -5,7 +5,7 @@
 # HOW IT WORKS (higgsfield 1.2.2):
 #   painter  `higgsfield generate create <model> --prompt ... --wait --json`. The model is named
 #            by Higgsfield's own job id, so the receipt can show the id we asked for AND the id
-#            the finished job reports. Default nano_banana_2_1; gpt_image_2_6, grok_image_2_0,
+#            the finished job reports. Default nano_banana_3 (~0.5 cr, 2026-12-11); nano_banana_2_1, gpt_image_2_6, grok_image_2_0,
 #            text2image_soul_v2 (with --soul-id), and seedream_5_5 also work (HIGGSFIELD_IMAGE_MODEL).
 #   soul-id  --soul-id <name-or-uuid> resolves your trained Soul 2.0 character ID via
 #            `higgsfield soul-id list` and auto-selects text2image_soul_v2 (~0.12 credits)
@@ -22,7 +22,7 @@
 #   higgsfield-image "<prompt>" <out.(png|jpg|webp)> [--size WxH] [--aspect R] [--ref IMG]...
 #                    [--model JOB_TYPE] [--soul-id NAME_OR_UUID] [--style-id UUID] [--cinematic]
 #
-# Env: HIGGSFIELD_IMAGE_MODEL (default nano_banana_2_1), HIGGSFIELD_IMAGE_RESOLUTION (1k|2k|4k, default 1k),
+# Env: HIGGSFIELD_IMAGE_MODEL (default nano_banana_3), HIGGSFIELD_IMAGE_RESOLUTION (1k|2k|4k, default 1k),
 #      HIGGSFIELD_IMAGE_MAX_CREDITS (default 2), HIGGSFIELD_IMAGE_TIMEOUT (seconds, default 600).
 #
 # Exit: 0 delivered, 1 failed, 2 usage, 3 not connected, 5 painted (credits spent) but not delivered.
@@ -58,7 +58,7 @@ prompt, out = argv[0], argv[1]
 size = aspect = soul_id = style_id = None; refs = []
 explicit_model = False
 cinematic = False
-model = os.environ.get("HIGGSFIELD_IMAGE_MODEL") or "nano_banana_2_1"
+model = os.environ.get("HIGGSFIELD_IMAGE_MODEL") or "nano_banana_3"
 i = 2
 while i < len(argv):
     a = argv[i]

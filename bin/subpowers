@@ -42,7 +42,7 @@
 #   antigravity  Google's Nano Banana 2 through the Antigravity CLI (Google AI plan). 20-120 s.
 #                ("google" is an alias; the painter id stays antigravity.)
 #   grok         xAI's Grok Imagine 2.0 through the Grok CLI (The X Subscription, formerly SuperGrok). 35-100 s.
-#   higgsfield   opt-in: Higgsfield's models (nano_banana_2_1, gpt_image_2_6, text2image_soul_v2, seedance_2_5)
+#   higgsfield   opt-in: Higgsfield's models (nano_banana_3, gpt_image_2_6, text2image_soul_v2, seedance_2_5)
 #                through the official higgsfield CLI. Spends plan credits (capped, priced first), so auto and
 #                default council never pick it; opt in with --painter higgsfield, --soul-id, or --with-higgsfield.
 # --painter auto (default): the first connected painter; if it fails (paused plan, quota), the next.
