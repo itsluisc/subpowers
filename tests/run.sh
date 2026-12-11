@@ -676,7 +676,7 @@ if [[ -n "$OPS" ]]; then check "png 1600x900" img "$C/out/mug.png" png 1600x900
 else check "png at the painter's 1376x768" img "$C/out/mug.png" png 1376x768; fi
 check "one paint" paints 1 higgsfield
 check "asked 16:9" has "$C/stub.log" '"--aspect_ratio", "16:9"'
-check "receipt: requested and observed model" has "$C/out/mug.prompt.txt" "image model requested: nano_banana_2_1 \\| job reports: nano_banana_2_1"
+check "receipt: requested and observed model" has "$C/out/mug.prompt.txt" "image model requested: nano_banana_3 \\| job reports: nano_banana_3"
 check "receipt: credits estimate and balance" has "$C/out/mug.prompt.txt" "credits: estimated 1.5; balance 100.0 -> 98.5"
 newcase "higgsfield: a job that reports another model is flagged in the receipt"
 run STUB_HF_OBSERVED=nano_banana_2 bash "$bin/higgsfield-image" "a red mug" "$C/out/mug.png"

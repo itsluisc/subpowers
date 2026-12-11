@@ -44,7 +44,7 @@ subpowers --version   # installed version
 | | `chatgpt` (default) | `antigravity` (`google` alias) | `grok` | `higgsfield` (opt-in, spends credits) |
 |---|---|---|---|---|
 | Plan | ChatGPT (`codex login`) | Google AI (`agy`) | The X Subscription (formerly SuperGrok, `grok login`) | Higgsfield (`higgsfield auth login`) |
-| Model | OpenAI server-chosen image model | Nano Banana 2 (`gemini-3.1-flash-image` observed; actual ID in receipt) | `grok-imagine-image-2.0` requested; video `grok-imagine-video-1.5` | `nano_banana_2_1` default (~1.5 cr), `gpt_image_2_6` (~0.75 cr), `text2image_soul_v2` (~0.12 cr with `--soul-id`), video `seedance_2_5` (~35 cr) |
+| Model | OpenAI server-chosen image model | Nano Banana 2 (`gemini-3.1-flash-image` observed; actual ID in receipt) | `grok-imagine-image-2.0` requested; video `grok-imagine-video-1.5` | `nano_banana_3` default (~0.5 cr, multi-ref, up to 8k), `gpt_image_2_6` (~0.75 cr), `text2image_soul_v2` (~0.12 cr with `--soul-id`), video `seedance_2_5` (~35 cr) |
 | Speed | 30 to 100 s | 20 to 120 s | 35 to 100 s | ~25 s image; 1 to 3 min video |
 | Best at | text in images, product fidelity, logos | fast drafts, likeness from refs, photoreal | bold stylized looks, third opinion, included video with sound | trained Soul 2.0 character lock, pinned models, Seedance 2.5 / Kling 4.0 video |
 | References | any number | up to 3 (extra dropped) | yes (first photo padded to target shape) | yes (`--image-references`, auto-uploaded; Soul 2.0 max 1 ref) |
@@ -53,7 +53,7 @@ subpowers --version   # installed version
 - `auto` and default `council` **never** spend Higgsfield credits. Opt in explicitly with `--painter higgsfield`, `--soul-id`, `--with-higgsfield`, or `SUBPOWERS_COUNCIL_PAINTERS` in `~/.subpowers/config`.
 - Every Higgsfield image or video call prices the job first (`higgsfield generate cost`), refuses above `HIGGSFIELD_IMAGE_MAX_CREDITS` (default `2`), `HIGGSFIELD_VIDEO_MAX_CREDITS` (default `40`), or `HIGGSFIELD_INTONE_MAX_CREDITS` (default `120` for Intone ~96 cr), and logs estimated + actual balance before/after in the receipt.
 - **Unlimited note:** Higgsfield gates free-unlimited (`use_unlim`) server-side to `higgsfield.ai` web, Claude chat, Claude Cowork, and ChatGPT. Calls through the `higgsfield` CLI or third-party MCP hosts spend plan credits transparently (Soul 2.0 `text2image_soul_v2` and Soul Cinematic `soul_cinematic` are only `0.12` credits). Never spoof client headers or claim CLI runs are free.
-- **Multi-ref vs Soul 2.0 / Soul Cinematic on Higgsfield:** When combining multiple real room/environment + portrait `--ref` photos on Higgsfield, use `--model nano_banana_2_1` (or `gpt_image_2_6`), which accepts multiple references together. Reserve `text2image_soul_v2` / `--cinematic` (`soul_cinematic`, `21:9` anamorphic) with `--soul-id` for zero-ref text staging or a composition ref that already contains a person (an empty-room `--ref` locks Soul onto an empty room).
+- **Multi-ref vs Soul 2.0 / Soul Cinematic on Higgsfield:** When combining multiple real room/environment + portrait `--ref` photos on Higgsfield, use the default `nano_banana_3` (or `nano_banana_2_1` / `gpt_image_2_6`), which accepts multiple references together. Reserve `text2image_soul_v2` / `--cinematic` (`soul_cinematic`, `21:9` anamorphic) with `--soul-id` for zero-ref text staging or a composition ref that already contains a person (an empty-room `--ref` locks Soul onto an empty room).
 - **Omni Reference & Intone Video:** Use `--painter higgsfield --model gemini_omni_flash_1_2` (~18 cr; auto-routes `text-to-video`, `image-to-video`, `reference-to-video` omni ref, `edit`, `extend`) or `--model seedance_2_5` (~35 cr; `omni_reference` with `--ref` images/videos + `--audio` VO/rhythm). Use `subpowers intone out.mp4 --character IMG --location IMG --audio VOICE.wav` (~96 cr, audio 2-30s) for a 1080p talking avatar placed directly inside a real room photo. Note: Google AI Ultra's native Flow `@Character` / `@me` / 15s Omni live in the web UI (`labs.google/fx/tools/flow` and `gemini.google.com`), not yet in the `agy` CLI (`agy` gives Gemini 4 text/planning + Nano Banana 2 images).
 
 ## Avatars, Character Sheets & Soul IDs (`#3A3A3C` Neutral Gray Rule)
@@ -111,6 +111,13 @@ subpowers hf remove --project PROJECT --layer gen-<slug>
 
 - Receipts distinguish requested and observed model IDs.
 - User overrides live in `~/.subpowers/config` (`KEY=value`): `CHATGPT_IMAGE_DRIVERS`, `CHATGPT_IMAGE_EFFORT`, `AGY_IMAGE_EFFORT`, `GROK_IMAGE_EFFORT`, `GROK_IMAGE_MODEL`, `HIGGSFIELD_IMAGE_MODEL`, `HIGGSFIELD_IMAGE_RESOLUTION`, `HIGGSFIELD_IMAGE_MAX_CREDITS`, `HIGGSFIELD_VIDEO_MODEL`, `HIGGSFIELD_VIDEO_MAX_CREDITS`, `SUBPOWERS_COUNCIL_PAINTERS`. Respect them.
+
+### New since 2026-12-11 (checked live, priced with `higgsfield generate cost`)
+- Higgsfield default image model is now `nano_banana_3` (0.5 cr vs 1.5 for `nano_banana_2_1`, multi-ref, 1k to 8k). Set `HIGGSFIELD_IMAGE_MODEL=nano_banana_2_1` in `~/.subpowers/config` to go back.
+- New Higgsfield video models reachable with `--painter higgsfield --model ...`: `wan3_0` (~7.5 cr), `happy_wan` (~10 cr), `kling_4_0_flash` (~15 cr), `flux_3_video`. Each is priced first and capped like the rest.
+- Higgsfield GPU rental (open models such as Wan 2.2, LTX Video, Z-Image on L40S to B300, 71 to 197 cr per GPU hour) lives in the Higgsfield MCP `gpu_*` tools, not the CLI. It bills by the hour: ask the user before `gpu_rent`; `gpu_list_gpus` and `gpu_list_models` are free reads.
+- ElevenLabs CLI 1.17 adds `elevenlabs flows image|video` (credits). Its image API now defaults to `quality: high`, which costs more per image.
+- Google Flow removed Veo 3.1 on 2026-12-05; its main model is Omni Flash 1.2 (about 2x credits per clip).
 
 ## Errors
 

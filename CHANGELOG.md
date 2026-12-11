@@ -2,6 +2,12 @@
 
 One line per change, with the why. Newest first.
 
+## [0.5.1] - 2026-12-11
+
+### Changed
+- Higgsfield default image model `nano_banana_2_1` -> `nano_banana_3`: newer and a third of the price (0.5 vs 1.5 credits, checked with `higgsfield generate cost`); proof job reported `nano_banana_3`, spent 0.5 credits. Override with `HIGGSFIELD_IMAGE_MODEL`.
+- SKILL.md: new Higgsfield video ids (`wan3_0`, `happy_wan`, `kling_4_0_flash`), Higgsfield GPU rental via MCP (ask first), ElevenLabs CLI 1.17 flows, Flow dropping Veo 3.1.
+
 ## [0.5.0] - 2026-11-25
 
 ### Added
