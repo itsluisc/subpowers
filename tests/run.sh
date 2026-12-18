@@ -810,6 +810,29 @@ check "exit 3" exits 3
 check "says how to make one" has "$C/stderr" "subpowers palette IMG"
 check "nothing painted" paints 0
 
+newcase "image --models: council plus one labeled tile per Higgsfield model"
+run bash "$bin/subpowers" image "a mug" "$C/out/m.png" --painter council --with-higgsfield --models soul_2,nano_banana_3
+check "exit 0" exits 0
+check "says which models and that it spends credits" has "$C/stderr" "2 Higgsfield model\\(s\\): soul_2,nano_banana_3 \\(plan credits"
+check "two Higgsfield paints" paints 2 higgsfield
+check "the subscription painters paint too" paints 1 codex
+check "soul_2 is Higgsfield's text2image_soul_v2" called '"generate", "create"' '"text2image_soul_v2"'
+check "nano_banana_3 asked by name" called '"generate", "create", "nano_banana_3"' 'nano_banana_3'
+check "each model has its own file" test -f "$C/out/m-hf-soul_2.png" -a -f "$C/out/m-hf-nano_banana_3.png"
+if pillow; then check "a labeled grid of them all" printed "$C/out/m-all.jpg"; fi
+
+newcase "image --painter higgsfield --models: a grid of Higgsfield models only"
+run bash "$bin/subpowers" image "a mug" "$C/out/m.png" --painter higgsfield --models nano_banana_3,gpt_image_2_6
+check "exit 0" exits 0
+check "two Higgsfield paints" paints 2 higgsfield
+check "no subscription paint" paints 0 codex
+
+newcase "image: --model and --models together refuses"
+run bash "$bin/subpowers" image "a mug" "$C/out/m.png" --painter council --models soul_2 --model nano_banana_3
+check "exit 2" exits 2
+check "says pick one" has "$C/stderr" "pick one"
+check "nothing painted" paints 0
+
 newcase "voice music --from-video: a bed scored to the cut, written beside it"
 printf 'not really a video' >"$C/out/cut.mp4"
 P="$T/path-media" run bash "$bin/subpowers" voice music --from-video "$C/out/cut.mp4" --prompt "tense build" --tags "cinematic,drums"

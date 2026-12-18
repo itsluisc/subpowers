@@ -4,6 +4,7 @@
 # Usage:
 #   subpowers image "<prompt>" out.png [--painter P|council] [--with-higgsfield] [--size WxH] [--ref IMG]... [--refs NAME] [--from-url URL] [--context-file FILE] [--soul-id ID] [--cinematic]
 #             [--palette NAME|"#hex,#hex"]  appends the exact hex codes (no colour words) to the prompt
+#             [--models soul_2,nano_banana_3,seedream_5]  with council: one labeled tile per Higgsfield model too
 #   subpowers palette IMG... [--colors 6] [--save NAME]  |  palette list | show NAME
 #                                                       k-means hex list measured from reference stills (a client's posted frames)
 #   subpowers avatar|sheet NAME|--from IMG out.png [--painter P|council] [--style photoreal|3d-toon]
@@ -304,6 +305,16 @@ STYLE_SET_TEXT="Copy only the look of the style references: palette, light, grai
 # --palette NAME: the hex list measured by `subpowers palette`, never colour words (they mean a different
 # colour to every model; a hex code does not).
 PALETTE_TEXT="Palette, exact hex values only, use these and no others:"
+# --models: Higgsfield job ids, with the short names people say.
+hf_model_id() {
+  case "$1" in
+    soul|soul2|soul_2|soul-2|soul_v2) echo text2image_soul_v2 ;;
+    seedream|seedream5|seedream_5|seedream-5) echo seedream_5_5 ;;
+    nano_banana|nanobanana|nano-banana) echo nano_banana_3 ;;
+    gpt_image|gpt-image|gpt_image_2) echo gpt_image_2_6 ;;
+    *) echo "$1" ;;
+  esac
+}
 ref_is_style() { [[ "$(cat "$HOME_DIR/refs/$1/.kind" 2>/dev/null)" == style ]]; }
 MATCH_SET_TEXT="Shot on the same set as the reference plate (the set photo with the people blurred out): same lighting direction, colour temperature and contrast, same colour palette, lens, depth of field and grain, so it looks filmed in that room by that camera. Ignore the blurred patch in the plate; never copy it and never invent a person from it."
 set_plate() {
@@ -318,7 +329,7 @@ case "$cmd" in
     [[ $# -ge 1 ]] || usage
     prompt="$1"; shift; out=""
     if [[ $# -gt 0 && "$1" != --* ]]; then out="$1"; shift; fi
-    painter="$(norm_painter "${SUBPOWERS_PAINTER:-auto}")"; painter_explicit=""; with_hf=""; has_soul=""; args=(); hf_args=(); has_size=""; context_source=auto; from_urls=(); no_url_images=""; ctx_files=()
+    painter="$(norm_painter "${SUBPOWERS_PAINTER:-auto}")"; painter_explicit=""; with_hf=""; hf_models=""; has_soul=""; args=(); hf_args=(); has_size=""; context_source=auto; from_urls=(); no_url_images=""; ctx_files=()
     while [[ $# -gt 0 ]]; do
       if into_opt "$@"; then shift "$INTO_EAT"; continue; fi
       case "$1" in
@@ -335,6 +346,7 @@ case "$cmd" in
           prompt="$prompt
 
 $PALETTE_TEXT $pal"; shift 2 ;;
+        --models) [[ $# -ge 2 ]] || usage; hf_models="$2"; shift 2 ;;
         --source) [[ $# -ge 2 ]] || usage; context_source="$2"; shift 2 ;;
         --no-url-images) no_url_images=1; shift ;;
         --context-file) [[ $# -ge 2 ]] || usage; ctx_files+=("$2"); shift 2 ;;
@@ -379,6 +391,17 @@ for p in json.loads(sys.argv[1]).get("ref_images") or []: print(p)' "$cjson")
 
 Reference context: $ctxt"
     done
+    # --models: the same prompt on several Higgsfield models, one labeled tile each (with council: next to
+    # every subscription painter). Each model is priced and capped by higgsfield-image before it paints.
+    hf_only_grid=""
+    if [[ -n "$hf_models" ]]; then
+      for a in ${hf_args[@]+"${hf_args[@]}"}; do [[ "$a" == --model ]] && { say "--model paints one model and --models a grid of them; pick one"; exit 2; }; done
+      [[ -z "$into" ]] || { say "--into mounts one image; --models paints a grid"; exit 2; }
+      if [[ -z "$painter_explicit" || "$painter" == higgsfield ]]; then painter=all; painter_explicit=1; hf_only_grid=1
+      elif [[ "$painter" != all ]]; then say "--models makes a grid: use it with --painter council (or --painter higgsfield for Higgsfield models only)"; exit 2; fi
+      with_hf=1
+      for m in ${hf_models//,/ }; do [[ "$m" =~ ^[A-Za-z0-9_.-]+$ ]] || { say "--models: '$m' is not a model id (letters, numbers, _ . -)"; exit 2; }; done
+    fi
     # Only Higgsfield accepts --soul-id / --style-id / --model: auto-route when painter was not pinned,
     # or refuse cleanly if a non-Higgsfield painter (or council without Higgsfield) was requested.
     if [[ ${#hf_args[@]} -gt 0 ]]; then
@@ -414,28 +437,43 @@ Reference context: $ctxt"
         stem="${out%.*}"; ext="${out##*.}"; pids=(); labels=()
         export SUBPOWERS_BATCH="${SUBPOWERS_BATCH:-$(date +%Y%m%d-%H%M%S)-$$}"
         council_list=""
-        if [[ -n "${SUBPOWERS_COUNCIL_PAINTERS:-}" ]]; then
+        if [[ -n "$hf_only_grid" ]]; then
+          :
+        elif [[ -n "${SUBPOWERS_COUNCIL_PAINTERS:-}" ]]; then
           for cp in ${SUBPOWERS_COUNCIL_PAINTERS//,/ }; do
             cp="$(norm_painter "$cp")"
             has "$cp" && council_list="$council_list $cp"
           done
         else
           council_list="$(connected)"
-          if [[ -n "$with_hf" ]] && has higgsfield; then council_list="$council_list higgsfield"; fi
+          if [[ -n "$with_hf" && -z "$hf_models" ]] && has higgsfield; then council_list="$council_list higgsfield"; fi
         fi
+        files=()
         for p in $council_list; do
           if [[ "$p" == higgsfield ]]; then
             ( paint "$p" "$prompt" "${stem}-${p}.${ext}" ${args[@]+"${args[@]}"} ${hf_args[@]+"${hf_args[@]}"} ) &
           else
             ( paint "$p" "$prompt" "${stem}-${p}.${ext}" ${args[@]+"${args[@]}"} ) &
           fi
-          pids+=($!); labels+=("$p")
+          pids+=($!); labels+=("$p"); files+=("${stem}-${p}.${ext}")
         done
+        if [[ -n "$hf_models" ]]; then
+          if has higgsfield; then
+            nm=0; for m in ${hf_models//,/ }; do nm=$((nm+1)); done
+            say "painting on $nm Higgsfield model(s): $hf_models (plan credits; each priced and capped first)"
+            for m in ${hf_models//,/ }; do
+              ( paint higgsfield "$prompt" "${stem}-hf-${m}.${ext}" ${args[@]+"${args[@]}"} ${hf_args[@]+"${hf_args[@]}"} --model "$(hf_model_id "$m")" ) &
+              pids+=($!); labels+=("higgsfield $m"); files+=("${stem}-hf-${m}.${ext}")
+            done
+          else
+            say "Higgsfield is not connected (higgsfield auth login); the --models tiles are skipped"
+          fi
+        fi
         [[ ${#pids[@]} -gt 0 ]] || { say "no painter is connected. Run: subpowers doctor"; exit 3; }
         items=(); i=0; ok=0
         for pid in "${pids[@]}"; do
-          p="${labels[$i]}"; i=$((i+1))
-          if wait "$pid"; then ok=$((ok+1)); items+=("$p=${stem}-${p}.${ext}"); else say "$p did not finish; the others still count"; fi
+          p="${labels[$i]}"; f="${files[$i]}"; i=$((i+1))
+          if wait "$pid"; then ok=$((ok+1)); items+=("$p=$f"); else say "$p did not finish; the others still count"; fi
         done
         [[ $ok -gt 0 ]] || exit 1
         contact_sheet "${stem}-all.jpg" "${items[@]}" >/dev/null

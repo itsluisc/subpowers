@@ -40,6 +40,7 @@ subpowers --version   # installed version
 - stdout is the saved path (for `council`: one path per painter, then the `-all.jpg` side-by-side comparison board). Beside each image: `out.prompt.txt` receipt and `out.original.*` when resized or converted.
 - Always inspect every generated image before showing, describing, or building on it.
 - **Offer choices when taste matters:** run `--painter council` (3 subscription options side-by-side) or add `--with-higgsfield` (4 options when Higgsfield credits are approved) so the user picks the winner.
+- **Model grid:** `--painter council --with-higgsfield --models soul_2,nano_banana_3,seedream_5` adds one labeled tile per Higgsfield model to the `-all.jpg` board (`--painter higgsfield --models ...` = Higgsfield models only). Short names map to job ids (`soul_2` = `text2image_soul_v2`, `seedream_5` = `seedream_5_5`). Each model is priced and capped before it paints; it spends plan credits. The board doubles as the "comment the model" post.
 
 ## Pick the Painter
 
