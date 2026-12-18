@@ -14,7 +14,9 @@
 #                                                       extract X/YouTube/IG/TikTok/webpage context & ref images (public + opt-in TokScript/Poppy)
 #   subpowers carousel slides.txt|--topic T OUTDIR [--style-ref IMG|--style-url URL|--creator @h] [--test-cover]
 #                                                       style-referenced, cover-anchored Instagram/LinkedIn carousel deck
-#   subpowers storyboard shots.txt OUTDIR [--refs NAME] [--painter P] [--size WxH] [--style "..."]
+#   subpowers storyboard shots.txt OUTDIR [--refs NAME] [--painter P] [--size WxH] [--style "..."] [--chain]
+#   subpowers angles "<subject>" OUTDIR (--ref IMG|--refs NAME) [--shots 12] [--plan angles.txt] [--anchor] [--painter P] [--size WxH]
+#                                                       one photo -> a B-roll pack of camera angles, each shot painted from the one before
 #   subpowers refs add NAME IMG...  |  refs list [NAME]  |  refs path NAME
 #   subpowers slideshow OUT.webp IMG... [--width 880]    looping slider of your picks (plays in any README)
 #   subpowers stopmotion "<concept>" out.mp4 [--frames 8] [--fps 6] [--chain] [--plan frames.txt] [--refs NAME] [--audio bed.m4a] [--resume]
@@ -460,9 +462,10 @@ ${style_line}, evenly spaced, no text, no labels, no watermark."
     [[ $# -ge 2 ]] || usage
     shots="$1"; outdir="$2"; shift 2
     [[ -f "$shots" ]] || { say "shot list not found: $shots (one shot description per line)"; exit 2; }
-    painter="$(norm_painter "${SUBPOWERS_PAINTER:-auto}")"; style=""; size="1536x1024"; refargs=()
+    painter="$(norm_painter "${SUBPOWERS_PAINTER:-auto}")"; style=""; size="1536x1024"; refargs=(); chain=""
     while [[ $# -gt 0 ]]; do
       case "$1" in
+        --chain) chain=1; shift ;;
         --painter) [[ $# -ge 2 ]] || usage; painter="$(norm_painter "$2")"; shift 2 ;;
         --style) [[ $# -ge 2 ]] || usage; style="$2"; shift 2 ;;
         --size) [[ $# -ge 2 ]] || usage; size="$2"; shift 2 ;;
@@ -477,6 +480,13 @@ ${style_line}, evenly spaced, no text, no labels, no watermark."
     while IFS= read -r line || [[ -n "$line" ]]; do
       [[ -z "${line// /}" || "$line" == \#* ]] && continue
       n=$((n+1)); f="$outdir/shot-$(printf '%02d' $n).png"; files+=("Shot $n=$f")
+      if [[ -n "$chain" ]]; then   # each shot painted from the one before: same people, place and look across the board
+        cref=(); [[ -n "${prevshot:-}" ]] && cref=(--ref "$prevshot")
+        bash "$here/subpowers" image "Storyboard frame, shot $n.${prevshot:+ The first reference image is shot $((n-1)) of this same story: keep its people, place, light and look.} $line. ${style}${style:+. }Cinematic still, no text, no letters." "$f" \
+          --painter "$painter" --size "$size" ${cref[@]+"${cref[@]}"} ${refargs[@]+"${refargs[@]}"} >/dev/null </dev/null || say "shot $n failed; continuing"
+        for e in png jpg; do [[ -f "${f%.png}.$e" ]] && prevshot="${f%.png}.$e"; done
+        continue
+      fi
       ( bash "$here/subpowers" image "Storyboard frame, shot $n. $line. ${style}${style:+. }Cinematic still, no text, no letters." "$f" \
           --painter "$painter" --size "$size" ${refargs[@]+"${refargs[@]}"} >/dev/null ) &
       pids+=($!)
@@ -492,6 +502,109 @@ ${style_line}, evenly spaced, no text, no labels, no watermark."
     say "${#have[@]} of $n shots painted"
     contact_sheet "$outdir/storyboard.jpg" ${have[@]+"${have[@]}"} >/dev/null
     if [[ -f "$outdir/storyboard.jpg" ]]; then echo "$outdir/storyboard.jpg"; else echo "$outdir"; fi
+    ;;
+  angles|chain)
+    # One photo in, a pack of camera angles out (ohneis652's chain reference loop, Luis 2026-12-18):
+    # a subscription writes N prompts that only change the camera (angle, distance, height, lens),
+    # shot 1 is painted from your photo, and every later shot is painted from the shot before it plus
+    # your photo, so face, outfit, place and light hold across the pack. For B-roll packs in reels.
+    [[ $# -ge 2 ]] || usage
+    subject="$1"; outdir="$2"; shift 2
+    painter="$(norm_painter "${SUBPOWERS_PAINTER:-auto}")"; shots=12; style=""; size="1024x1536"; plan=""; anchor=""; refargs=()
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --shots) [[ $# -ge 2 ]] || usage; shots="$2"; shift 2 ;;
+        --painter) [[ $# -ge 2 ]] || usage; painter="$(norm_painter "$2")"; shift 2 ;;
+        --style) [[ $# -ge 2 ]] || usage; style="$2"; shift 2 ;;
+        --size) [[ $# -ge 2 ]] || usage; size="$2"; shift 2 ;;
+        --refs|--ref) [[ $# -ge 2 ]] || usage; refargs+=("$1" "$2"); shift 2 ;;
+        --plan) [[ $# -ge 2 ]] || usage; plan="$2"; shift 2 ;;
+        --anchor) anchor=1; shift ;;
+        *) say "unknown angles option: $1"; exit 2 ;;
+      esac
+    done
+    [[ ${#refargs[@]} -gt 0 ]] || { say "angles starts from a photo: add --ref IMG or --refs NAME (subpowers refs list)"; exit 2; }
+    [[ "$shots" =~ ^[0-9]+$ && $shots -ge 2 && $shots -le 24 ]] || { say "--shots is 2 to 24"; exit 2; }
+    [[ "$size" =~ ^[0-9]+x[0-9]+$ ]] || { say "--size must look like 1024x1536"; exit 2; }
+    [[ -z "$plan" || -f "$plan" ]] || { say "plan not found: $plan (one camera angle per line)"; exit 2; }
+    if [[ "$painter" == all ]]; then say "angles uses one painter per pack (a second painter redraws the person); pick one or leave auto"; exit 2; fi
+    if [[ "$painter" == auto ]]; then
+      painter="$(connected)"; painter="${painter%% *}"
+      [[ -n "$painter" ]] || { say "no painter is connected. Run: subpowers doctor"; exit 3; }
+    fi
+    t0=$(date +%s); mkdir -p "$outdir"; outdir="$(cd "$outdir" && pwd)"
+    planned_by=""
+    if [[ -n "$plan" ]]; then
+      grep -v '^[[:space:]]*\(#.*\)\{0,1\}$' "$plan" >"$outdir/plan.txt" || true
+      planned_by="your list ($plan)"
+    else
+      printf '{"type":"object","additionalProperties":false,"required":["shots"],"properties":{"shots":{"type":"array","minItems":%d,"maxItems":%d,"items":{"type":"string"}}}}\n' \
+        "$shots" "$shots" >"$outdir/plan-schema.json"
+      ask="Write exactly ${shots} camera setups for a B-roll pack of this subject: ${subject}
+Every shot shows the same person (or product), in the same outfit, place and light, doing the same thing. Change ONLY the camera: angle (front, three-quarter, profile, back, high, low, overhead, over the shoulder), distance (extreme close-up of hands or eyes, close-up, medium, wide, establishing), height and lens (24mm wide, 35mm, 50mm, 85mm portrait, macro). Each setup must look clearly different from the others, and together they must cut together as one scene in a vertical reel. One sentence each, starting with the shot type.
+Reply as JSON: {\"shots\": [${shots} strings, in order]}."
+      if ! json="$(bash "$here/think" "$ask" --json-schema "$outdir/plan-schema.json" 2>"$outdir/plan.log")"; then
+        say "could not plan the angles: $(tail -n 1 "$outdir/plan.log") (or write them yourself, one per line, and pass --plan FILE)"; exit 1
+      fi
+      planned_by="$(sed -n 's/^think: \([a-z]*\) answered.*/\1/p' "$outdir/plan.log" | tail -n 1)"
+      python3 -c 'import json, sys
+for f in json.loads(sys.argv[1])["shots"]: print(" ".join(str(f).split()))' "$json" >"$outdir/plan.txt"
+    fi
+    descs=(); while IFS= read -r line || [[ -n "$line" ]]; do [[ -n "${line// /}" ]] && descs+=("$line"); done <"$outdir/plan.txt"
+    n=${#descs[@]}
+    [[ $n -ge 2 ]] || { say "an angle pack needs at least 2 shots; the plan has $n"; exit 1; }
+    say "planned $n angles${planned_by:+ ($planned_by)}; painting them on $painter ($([[ -n "$anchor" ]] && echo 'all from shot 1' || echo 'each from the one before'))"
+    look="${style:-Real photograph, natural light, true skin texture, shot on a cinema camera}"
+    shot_file() { local e; for e in png jpg jpeg webp; do [[ -f "$outdir/angle-$1.$e" ]] && { echo "$outdir/angle-$1.$e"; return 0; }; done; return 1; }
+    paint_angle() {  # paint_angle K PREV_FILE|""
+      local k="$1" prev="$2" nn p
+      nn="$(printf '%02d' "$k")"
+      if [[ -z "$prev" ]]; then
+        p="B-roll shot 1 of $n. ${subject}. Camera: ${descs[0]}. Keep the person in the reference photo exactly: face, hair, build, skin. ${look}. No text, no letters, no captions, no watermark."
+        bash "$here/subpowers" image "$p" "$outdir/angle-$nn.png" --painter "$painter" --size "$size" ${refargs[@]+"${refargs[@]}"} >/dev/null
+      else
+        p="B-roll shot $k of $n of the same scene. The first reference image is shot $([[ -n "$anchor" ]] && echo 1 || echo $((k-1))) of this pack: keep the same person, face, outfit, place, props, light and color grade exactly. Change ONLY the camera: ${descs[$((k-1))]}. ${subject}. ${look}. No text, no letters, no captions, no watermark."
+        bash "$here/subpowers" image "$p" "$outdir/angle-$nn.png" --painter "$painter" --size "$size" --ref "$prev" ${refargs[@]+"${refargs[@]}"} >/dev/null
+      fi
+    }
+    paint_angle 1 "" || { say "shot 1 did not paint; nothing to chain from"; exit 1; }
+    first="$(shot_file 01)" || { say "shot 1 did not paint; nothing to chain from"; exit 1; }
+    if [[ -z "$anchor" ]]; then
+      prev="$first"
+      for ((k = 2; k <= n; k++)); do
+        paint_angle "$k" "$prev" || say "shot $k failed; the pack goes on without it"
+        prev="$(shot_file "$(printf '%02d' "$k")")" || prev="$prev"
+      done
+    else
+      max="${SUBPOWERS_PARALLEL:-3}"; pids=()
+      for ((k = 2; k <= n; k++)); do
+        ( paint_angle "$k" "$first" ) & pids+=($!)
+        if [[ ${#pids[@]} -ge $max ]]; then wait "${pids[0]}" || say "a shot failed; the pack goes on without it"; pids=("${pids[@]:1}"); fi
+      done
+      for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid" || say "a shot failed; the pack goes on without it"; done
+    fi
+    have=(); got=0
+    for ((k = 1; k <= n; k++)); do f="$(shot_file "$(printf '%02d' "$k")")" && { have+=("Angle $k=$f"); got=$((got+1)); }; done
+    say "$got of $n angles painted"
+    [[ $got -ge 1 ]] || exit 1
+    contact_sheet "$outdir/angles.jpg" ${have[@]+"${have[@]}"} >/dev/null
+    { echo "subpowers angles receipt"
+      echo "door: subpowers angles ($painter)"
+      echo "mode: $([[ -n "$anchor" ]] && echo 'anchored (every shot painted from shot 1)' || echo 'chained (each shot painted from the one before)')"
+      echo "shots: $got painted of $n planned"
+      echo "plan: ${planned_by:-?}"
+      echo "references: ${refargs[*]}"
+      echo "size: $size"
+      echo "look: $look"
+      echo "took: $(( $(date +%s) - t0 )) s"
+      echo
+      echo "SUBJECT (as given):"
+      echo "$subject"
+      echo
+      echo "ANGLES:"
+      i=0; for d in "${descs[@]}"; do i=$((i+1)); echo "$i. $d"; done
+    } >"$outdir/angles.prompt.txt"
+    if [[ -f "$outdir/angles.jpg" ]]; then echo "$outdir/angles.jpg"; else echo "$outdir"; fi
     ;;
   stopmotion|stop-motion)
     [[ $# -ge 1 ]] || usage

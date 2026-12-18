@@ -67,8 +67,9 @@ elif "-p" in cmd and _stub.arg("--output-format") == "text":  # a text-only call
         sys.exit(1)
     ans = os.environ.get("STUB_THINK_ANSWER")
     if ans is None:
-        m = re.search(r"exactly (\d+) frames", _stub.arg("-p"))
-        ans = json.dumps({"frames": [f"stub frame {i + 1}" for i in range(int(m.group(1)))]}) if m else "stub answer"
+        m = re.search(r"exactly (\d+) (frames|camera setups)", _stub.arg("-p"))
+        key = "shots" if m and m.group(2) == "camera setups" else "frames"
+        ans = json.dumps({key: [f"stub {key[:-1]} {i + 1}" for i in range(int(m.group(1)))]}) if m else "stub answer"
     _stub.log("agy" + "-think", answer=ans)
     print(ans)
 elif "-p" in cmd:

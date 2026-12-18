@@ -2,6 +2,12 @@
 
 One line per change, with the why. Newest first.
 
+## [Unreleased]
+
+### Added
+- `subpowers angles` (alias `chain`): one photo in, a B-roll pack of camera angles out. A subscription plans N setups that change only the camera; each shot is painted from the one before plus the photo (`--anchor`: all from shot 1; `--plan`: your own list). Why: Luis, 2026-12-18, from ohneis652's chain reference loop: "Hell yes", for B-roll packs in his reels.
+- `storyboard --chain`: shots painted in order, each from the one before, so people and place hold across a sequence.
+
 ## [0.5.1] - 2026-12-11
 
 ### Changed

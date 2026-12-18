@@ -277,6 +277,49 @@ check "exit 0" exits 0
 check "frame 3 was painted from frame 2" has "$C/out/boat.frames/frame-03.prompt.txt" "references: 1 .*frame-02"
 check "receipt says chained" has "$C/out/boat.prompt.txt" "mode: chained"
 
+newcase "angles: one photo, 4 camera setups planned, each shot painted from the one before"
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], 1080, 1920)' "$stubs" "$C/me.png"
+run bash "$bin/subpowers" angles "Luis at his desk editing a reel" "$C/out/pack" --ref "$C/me.png" --shots 4
+check "exit 0" exits 0
+check "four angles painted" paints 4 codex
+check "the plan was asked for exactly 4 camera setups" called '"codex"' 'exactly 4 camera setups'
+check "the planner is told to change only the camera" called '"codex"' 'Change ONLY the camera'
+check "the plan is kept" has "$C/out/pack/plan.txt" "stub shot 4"
+check "shot 3 was painted from shot 2" has "$C/out/pack/angle-03.prompt.txt" "references: 2 .*angle-02.*me\."
+check "shot 3 keeps the photo of the person" has "$C/out/pack/angle-03.prompt.txt" "references: 2 .*me\."
+check "receipt says chained" has "$C/out/pack/angles.prompt.txt" "mode: chained"
+check "receipt keeps the subject" has "$C/out/pack/angles.prompt.txt" "Luis at his desk editing a reel"
+check "says 4 of 4" has "$C/stderr" "4 of 4 angles painted"
+
+newcase "angles --anchor: every shot painted from shot 1"
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], 1080, 1920)' "$stubs" "$C/me.png"
+run bash "$bin/subpowers" angles "Luis at his desk" "$C/out/pack" --ref "$C/me.png" --shots 3 --anchor
+check "exit 0" exits 0
+check "shot 3 was painted from shot 1" has "$C/out/pack/angle-03.prompt.txt" "references: 2 .*angle-01"
+check "receipt says anchored" has "$C/out/pack/angles.prompt.txt" "mode: anchored"
+
+newcase "angles: needs a photo to start from"
+run bash "$bin/subpowers" angles "Luis at his desk" "$C/out/pack"
+check "exit 2" exits 2
+check "says to add a photo" has "$C/stderr" "starts from a photo"
+check "nothing painted" paints 0
+
+newcase "angles --plan: your own camera list, no planner call"
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], 1080, 1920)' "$stubs" "$C/me.png"
+printf 'wide shot from the doorway\nclose-up of hands on the keyboard\n' >"$C/angles.txt"
+run bash "$bin/subpowers" angles "Luis at his desk" "$C/out/pack" --ref "$C/me.png" --plan "$C/angles.txt"
+check "exit 0" exits 0
+check "two shots, one per line" paints 2 codex
+check "no planner call" hasnt "$C/stub.log" '"codex-think"'
+
+newcase "storyboard --chain: each shot painted from the one before, in order"
+printf 'a fox wakes up\na fox finds a scarf\na fox wears the scarf\n' >"$C/shots.txt"
+run bash "$bin/subpowers" storyboard "$C/shots.txt" "$C/out/board" --painter chatgpt --chain
+check "exit 0" exits 0
+check "3 of 3 shots" has "$C/stderr" "3 of 3 shots painted"
+check "shot 3 was painted from shot 2" has "$C/out/board/shot-03.prompt.txt" "references: 1 .*shot-02"
+check "shot 1 has no previous shot" hasnt "$C/out/board/shot-01.prompt.txt" "references: 1 .*shot-"
+
 newcase "stopmotion --plan: your own frame list, no planner call"
 printf 'a boat at the left edge of a desk\nthe boat in the middle\n\nthe boat at the right edge\n' >"$C/plan.txt"
 P="$T/path-ff" run bash "$bin/subpowers" stopmotion "boat" "$C/out/boat.mp4" --plan "$C/plan.txt"

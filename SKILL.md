@@ -29,7 +29,8 @@ subpowers soul list | get NAME | create NAME p1.jpg p2.jpg p3.jpg p4.jpg p5.jpg 
 subpowers intone /abs/talk.mp4 --character me.jpg --location room.jpg --audio voice.wav [--aspect 9:16] [--resolution 1080p]
 subpowers refs add NAME photo1.jpg photo2.heic ...     # save a reference set once (a person, room, product, world)
 subpowers video "<prompt>" /abs/out.mp4 [--painter grok|higgsfield] [--model seedance_2_5|gemini_omni_flash_1_2|veo3_1|kling4_0] [--first IMG] [--ref IMG|VID]... [--audio FILE]... [--refs NAME] [--duration 1-15] [--aspect 16:9|9:16]
-subpowers storyboard shots.txt /abs/outdir [--refs NAME] [--painter P] [--style "..."]
+subpowers storyboard shots.txt /abs/outdir [--refs NAME] [--painter P] [--style "..."] [--chain]
+subpowers angles "<subject>" /abs/outdir --refs NAME [--shots 12] [--anchor] [--plan angles.txt]
 subpowers powers      # connected subscriptions, video engines, and MCP readiness
 subpowers doctor      # live-checks every painter and names the exact fix
 subpowers --version   # installed version
@@ -92,6 +93,8 @@ subpowers --version   # installed version
   - **ElevenLabs** (`subpowers voice status|voices|speak|sfx|music`, or `intone --speak`): spends ElevenLabs plan characters/credits; ask user before paid generation (supports `--dry-run`, `elevenlabs auth login` OAuth Keychain, or `ELEVENLABS_API_KEY`).
   - **Poppy AI & TokScript** (`subpowers context <URL|@handle> --source poppy|tokscript`): opt-in paid creator-library tools for IG/TikTok/YT viral transcripts, hooks, on-screen text, and carousel references (`POPPY_MCP_KEY` / `TOKSCRIPT_API_KEY` via env or `SUBPOWERS_ENV_FILES` in `~/.subpowers/config`).
 - **Carousel approval:** Topic or format inputs produce plans only. Review the saved `slides.txt`; render that file into a new output folder with `--approved-sha256 DIGEST` from the review. Edits invalidate that digest.
+- **Angle packs (B-roll from one photo):** `subpowers angles "<subject>" OUTDIR --refs luis` has a subscription write N camera setups that change only the camera (angle, distance, height, lens), paints shot 1 from the photo, then paints each shot from the shot before plus the photo, so face, outfit, place and light hold. Output: `angle-NN.png`, `angles.jpg` sheet, `angles.prompt.txt` receipt. `--anchor` paints every shot from shot 1 instead. Use it for reel B-roll packs. Source: ohneis652's chain reference loop (`~/.claude/skills/ohneis652-style/references/2026-12-18-45-saved-reels-playbook.md`).
+- **Chained storyboards:** `storyboard --chain` paints shots in order, each from the one before, for a sequence that must keep the same people and place.
 - **Stop-motion:** `subpowers stopmotion "<concept>" out.mp4` plans frames via `subpowers think`, anchors every frame to frame 1 (`--chain` optional), and encodes H.264 `.mp4` + looping `.webp` (`--resume` skips finished frames).
 
 ## Into a HyperFrames Project (`--into PROJECT`)
