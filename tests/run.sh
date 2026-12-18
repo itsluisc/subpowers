@@ -945,6 +945,15 @@ check "says one held" has "$C/stderr" "1 of 4 stills did not paint"
 check "receipt: 3 painted, 1 held" has "$C/out/r.prompt.txt" "4 at 5 fps, 3 painted, 1 held"
 check "the clip still has 4 frames (frame 2 twice)" test "$(ls "$C/out/r.frames/seq" | wc -l | tr -d ' ')" = 4
 
+newcase "restyle rerun: a frame that fails now never reuses the last run's frame"
+printf 'source video' >"$C/clip.mp4"
+P="$T/path-media" run STUB_FFMPEG_FRAMES=3 bash "$bin/subpowers" restyle "$C/clip.mp4" "$C/out/r.mp4" --prompt "ink" --painter chatgpt
+P="$T/path-media" run STUB_FFMPEG_FRAMES=3 STUB_CODEX_FAIL_MATCH="Frame 2 of 3" bash "$bin/subpowers" restyle "$C/clip.mp4" "$C/out/r.mp4" --prompt "clay" --painter chatgpt
+check "exit 0" exits 0
+check "receipt: 2 painted, 1 held" has "$C/out/r.prompt.txt" "3 at 5 fps, 2 painted, 1 held"
+check "the old frame 2 was set aside, not reused" test -n "$(ls "$C/out/r.frames/.previous" 2>/dev/null | grep '^frame-0002-')"
+check "no frame 2 from the old run in place" test ! -e "$C/out/r.frames/frame-0002.png"
+
 newcase "restyle: more stills than --max-frames refuses before painting"
 printf 'source video' >"$C/clip.mp4"
 P="$T/path-media" run STUB_FFMPEG_FRAMES=10 bash "$bin/subpowers" restyle "$C/clip.mp4" "$C/out/r.mp4" --prompt "ink" --max-frames 5
@@ -982,6 +991,19 @@ a = Image.open(sys.argv[1]).convert("RGB"); b = Image.open(sys.argv[2]).convert(
 assert a.getpixel((40, 40)) == b.getpixel((40, 40)) and a.getpixel((130, 130)) == b.getpixel((130, 130))' "$C/design.png" "$C/out/lay/stack.png"
   check "receipt names the inks" has "$C/out/lay/layers.prompt.txt" "inks \\(bottom to top, biggest first\\): #FFFFFF"
   check "nothing painted" paints 0
+  env -i HOME="$T" PATH="$P" python3 -c 'import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGBA"); px = im.load()
+for y in range(im.height):
+    for x in range(im.width // 2):
+        r, g, b, a = px[x, y]; px[x, y] = (r, g, b, 0)
+im.save(sys.argv[2])' "$C/design.png" "$C/clear.png"
+  run bash "$bin/subpowers" layers "$C/clear.png" "$C/out/clear" --inks 3 --local
+  check "transparent source: exit 0" exits 0
+  check "a clear pixel stays clear in every layer" env -i HOME="$T" PATH="$P" python3 -c 'import sys
+from PIL import Image
+for f in sys.argv[1:]:
+    assert Image.open(f).convert("RGBA").getpixel((5, 5))[3] == 0, f' "$C"/out/clear/ink-0*.png
 else
   printf 'x' >"$C/design.png"
   run bash "$bin/subpowers" layers "$C/design.png" "$C/out/lay" --local

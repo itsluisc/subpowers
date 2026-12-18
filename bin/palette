@@ -323,7 +323,9 @@ def cmd_layer_split(argv: list[str]) -> int:
     Image, *_ = need_pil()
     src, outdir, inks = argv[0], Path(argv[1]), [from_hex(h) for h in argv[2:]]
     with Image.open(src) as im:
-        im = im.convert("RGB")
+        rgba = im.convert("RGBA")  # keep the source's own transparency: a clear ground stays clear in every layer
+    im = rgba.convert("RGB")
+    src_alpha = list(rgba.getchannel("A").getdata())
     data = list(im.getdata())
     near = {}
     idx = []
@@ -335,7 +337,7 @@ def cmd_layer_split(argv: list[str]) -> int:
     outdir.mkdir(parents=True, exist_ok=True)
     for i in range(len(inks)):
         a = Image.new("L", im.size)
-        a.putdata([255 if j == i else 0 for j in idx])
+        a.putdata([sa if j == i else 0 for j, sa in zip(idx, src_alpha)])
         lay = im.convert("RGBA")
         lay.putalpha(a)
         f = outdir / f"ink-{i + 1:02d}.png"

@@ -935,6 +935,7 @@ for f in json.loads(sys.argv[1])["frames"]: print(" ".join(str(f).split()))' "$j
       local k="$1" anchor="${2:-}" nn p
       nn="$(printf '%04d' "$k")"
       if [[ -n "$resume" ]] && rframe "$nn" >/dev/null; then return 0; fi
+      set_aside "$fdir/frame-$nn"  # a rerun never reuses the last run's frame when this paint fails
       p="Frame $k of $n of a restyled video. Repaint the first reference image, one frame of the original video, as: ${rprompt}. Keep everything where it is in that frame: the people, faces, poses, hands, framing, camera angle and every object stay exactly in place; change only the medium, line and colour treatment.${anchor:+ The second reference image is restyled frame 1 of this video: match its medium, line weight, colours and texture exactly.} No text, no letters, no captions, no watermark."
       bash "$here/subpowers" image "$p" "$fdir/frame-$nn.png" --painter "$painter" --size "$size" --ref "${srcs[$((k-1))]}" \
         ${anchor:+--ref "$anchor"} ${refargs[@]+"${refargs[@]}"} ${palargs[@]+"${palargs[@]}"} >/dev/null </dev/null
