@@ -342,6 +342,64 @@ for i in $(seq 1 11); do python3 -c 'import sys; sys.path.insert(0, sys.argv[1])
 run bash "$bin/subpowers" refs add big --kind style $(for i in $(seq 1 11); do printf '%s ' "$C/s$i.png"; done)
 check "exit 2" exits 2
 
+newcase "angles: a failed middle shot; the next one chains from the last real shot and says so"
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], 1080, 1920)' "$stubs" "$C/me.png"
+printf 'FIRSTCAM wide\nSECONDCAM close-up\nTHIRDCAM overhead\n' >"$C/angles.txt"
+run STUB_CODEX_FAIL_MATCH=SECONDCAM bash "$bin/subpowers" angles "Luis at his desk" "$C/out/pack" --ref "$C/me.png" --plan "$C/angles.txt"
+check "exit 0" exits 0
+check "says 2 of 3" has "$C/stderr" "2 of 3 angles painted"
+check "shot 3 was painted from shot 1, the last real shot" has "$C/out/pack/angle-03.prompt.txt" "references: 2 .*angle-01"
+check "shot 3 is told its reference is shot 1" has "$C/out/pack/angle-03.prompt.txt" "reference image is shot 1 of this pack"
+check "shot 3 keeps its own camera setup" has "$C/out/pack/angle-03.prompt.txt" "THIRDCAM"
+
+newcase "angles: a leftover file from an earlier run never counts as this run's shot"
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], 1080, 1920)' "$stubs" "$C/me.png"
+mkdir -p "$C/out/pack"; python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], 64, 64)' "$stubs" "$C/out/pack/angle-02.jpg"
+printf 'FIRSTCAM wide\nSECONDCAM close-up\nTHIRDCAM overhead\n' >"$C/angles.txt"
+run STUB_CODEX_FAIL_MATCH=SECONDCAM bash "$bin/subpowers" angles "Luis at his desk" "$C/out/pack" --ref "$C/me.png" --plan "$C/angles.txt"
+check "exit 0" exits 0
+check "says 2 of 3, not 3" has "$C/stderr" "2 of 3 angles painted"
+check "the old file was set aside, not deleted" test -n "$(ls "$C/out/pack/.previous"/angle-02-* 2>/dev/null)"
+check "shot 3 did not chain from the old file" hasnt "$C/out/pack/angle-03.prompt.txt" "references: 2 .*angle-02"
+
+newcase "angles --plan OUTDIR/plan.txt: reusing the saved plan keeps it"
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], 1080, 1920)' "$stubs" "$C/me.png"
+mkdir -p "$C/out/pack"; printf 'wide shot from the doorway\nclose-up of hands\n' >"$C/out/pack/plan.txt"
+run bash "$bin/subpowers" angles "Luis at his desk" "$C/out/pack" --ref "$C/me.png" --plan "$C/out/pack/plan.txt"
+check "exit 0" exits 0
+check "two shots painted" paints 2 codex
+check "the plan is still there" has "$C/out/pack/plan.txt" "close-up of hands"
+
+newcase "storyboard --chain: a failed shot; the next one chains from the last real shot and says so"
+printf 'a fox wakes up\na FAILME fox finds a scarf\na fox wears the scarf\n' >"$C/shots.txt"
+run STUB_CODEX_FAIL_MATCH=FAILME bash "$bin/subpowers" storyboard "$C/shots.txt" "$C/out/board" --painter chatgpt --chain
+check "exit 0" exits 0
+check "2 of 3 shots" has "$C/stderr" "2 of 3 shots painted"
+check "shot 3 was painted from shot 1" has "$C/out/board/shot-03.prompt.txt" "references: 1 .*shot-01"
+check "shot 3 is told its reference is shot 1" has "$C/out/board/shot-03.prompt.txt" "reference image is shot 1 of this same story"
+
+newcase "refs add: only missing files leaves the set as it was"
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], 800, 800)' "$stubs" "$C/face.png"
+run bash "$bin/subpowers" refs add pat "$C/face.png"
+run bash "$bin/subpowers" refs add pat --kind style "$C/nothere.png"
+check "exit 2" exits 2
+check "the person set is not turned into a style set" test ! -e "$C/home/.subpowers/refs/pat/.kind"
+
+newcase "refs --kind style: the 10 cap counts stills already in the set"
+for i in $(seq 1 11); do python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], 64, 64)' "$stubs" "$C/s$i.png"; done
+run bash "$bin/subpowers" refs add look --kind style $(for i in $(seq 1 6); do printf '%s ' "$C/s$i.png"; done)
+check "first 6 go in" exits 0
+run bash "$bin/subpowers" refs add look $(for i in $(seq 7 11); do printf '%s ' "$C/s$i.png"; done)
+check "5 more would make 11: refused" exits 2
+check "says how many it has" has "$C/stderr" "look has 6"
+
+newcase "video --refs with a style set: copies the look only"
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], 800, 800)' "$stubs" "$C/look.png"
+run bash "$bin/subpowers" refs add grade --kind style "$C/look.png"
+run bash "$bin/subpowers" video "a fox on a snowy rooftop" "$C/out/clip.mp4" --aspect 9:16 --refs grade
+check "exit 0" exits 0
+check "the clip is told to copy the look, never the subject" has "$C/out/clip.prompt.txt" "Never copy their subject"
+
 newcase "stopmotion --plan: your own frame list, no planner call"
 printf 'a boat at the left edge of a desk\nthe boat in the middle\n\nthe boat at the right edge\n' >"$C/plan.txt"
 P="$T/path-ff" run bash "$bin/subpowers" stopmotion "boat" "$C/out/boat.mp4" --plan "$C/plan.txt"

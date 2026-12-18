@@ -321,6 +321,17 @@ hf_model_id() {
   esac
 }
 ref_is_style() { [[ "$(cat "$HOME_DIR/refs/$1/.kind" 2>/dev/null)" == style ]]; }
+# set_aside BASE (path without extension): move any BASE.png/.jpg/.jpeg/.webp from an earlier run
+# into .previous/ next to it, so only this run's paint can count as the shot. Never deletes.
+set_aside() {
+  local base="$1" e d; d="$(dirname "$base")/.previous"
+  for e in png jpg jpeg webp; do
+    [[ -f "$base.$e" ]] && { mkdir -p "$d"; mv "$base.$e" "$d/$(basename "$base")-$(date +%Y%m%d%H%M%S)-$$.$e"; }
+  done
+  return 0
+}
+# shot_at BASE: the delivered file for BASE, whatever image extension the painter used.
+shot_at() { local e; for e in png jpg jpeg webp; do [[ -f "$1.$e" ]] && { echo "$1.$e"; return 0; }; done; return 1; }
 MATCH_SET_TEXT="Shot on the same set as the reference plate (the set photo with the people blurred out): same lighting direction, colour temperature and contrast, same colour palette, lens, depth of field and grain, so it looks filmed in that room by that camera. Ignore the blurred patch in the plate; never copy it and never invent a person from it."
 set_plate() {
   local dir="$HOME_DIR/plates"; mkdir -p "$dir"
@@ -560,16 +571,20 @@ ${style_line}, evenly spaced, no text, no labels, no watermark."
       esac
     done
     if [[ "$painter" == all ]]; then say "storyboard uses one painter per board; pick one or leave auto"; exit 2; fi
-    mkdir -p "$outdir"; n=0; pids=(); files=()
+    if [[ -n "$chain" && "$painter" == auto ]]; then   # a chain stays on one painter, or the look jumps mid-board
+      painter="$(connected)"; painter="${painter%% *}"
+      [[ -n "$painter" ]] || { say "no painter is connected. Run: subpowers doctor"; exit 3; }
+    fi
+    mkdir -p "$outdir"; n=0; pids=(); files=(); prevshot=""; prevn=""
     max="${SUBPOWERS_PARALLEL:-3}"
     while IFS= read -r line || [[ -n "$line" ]]; do
       [[ -z "${line// /}" || "$line" == \#* ]] && continue
-      n=$((n+1)); f="$outdir/shot-$(printf '%02d' $n).png"; files+=("Shot $n=$f")
+      n=$((n+1)); f="$outdir/shot-$(printf '%02d' $n).png"; files+=("Shot $n=$f"); set_aside "${f%.png}"
       if [[ -n "$chain" ]]; then   # each shot painted from the one before: same people, place and look across the board
         cref=(); [[ -n "${prevshot:-}" ]] && cref=(--ref "$prevshot")
-        bash "$here/subpowers" image "Storyboard frame, shot $n.${prevshot:+ The first reference image is shot $((n-1)) of this same story: keep its people, place, light and look.} $line. ${style}${style:+. }Cinematic still, no text, no letters." "$f" \
+        bash "$here/subpowers" image "Storyboard frame, shot $n.${prevshot:+ The first reference image is shot $prevn of this same story: keep its people, place, light and look.} $line. ${style}${style:+. }Cinematic still, no text, no letters." "$f" \
           --painter "$painter" --size "$size" ${cref[@]+"${cref[@]}"} ${refargs[@]+"${refargs[@]}"} >/dev/null </dev/null || say "shot $n failed; continuing"
-        for e in png jpg; do [[ -f "${f%.png}.$e" ]] && prevshot="${f%.png}.$e"; done
+        if got_shot="$(shot_at "${f%.png}")"; then prevshot="$got_shot"; prevn=$n; fi   # a failed shot never breaks the chain
         continue
       fi
       ( bash "$here/subpowers" image "Storyboard frame, shot $n. $line. ${style}${style:+. }Cinematic still, no text, no letters." "$f" \
@@ -581,8 +596,8 @@ ${style_line}, evenly spaced, no text, no labels, no watermark."
     [[ $n -gt 0 ]] || { say "the shot list is empty"; exit 2; }
     have=()
     for it in "${files[@]}"; do
-      f="${it#*=}"; [[ -f "$f" ]] || f="${f%.png}.jpg"   # delivered as jpg where nothing can convert it
-      [[ -f "$f" ]] && have+=("${it%%=*}=$f")
+      b="${it#*=}"; f="$(shot_at "${b%.png}")" || continue   # any extension the painter delivered
+      have+=("${it%%=*}=$f")
     done
     say "${#have[@]} of $n shots painted"
     contact_sheet "$outdir/storyboard.jpg" ${have[@]+"${have[@]}"} >/dev/null
@@ -620,7 +635,9 @@ ${style_line}, evenly spaced, no text, no labels, no watermark."
     t0=$(date +%s); mkdir -p "$outdir"; outdir="$(cd "$outdir" && pwd)"
     planned_by=""
     if [[ -n "$plan" ]]; then
-      grep -v '^[[:space:]]*\(#.*\)\{0,1\}$' "$plan" >"$outdir/plan.txt" || true
+      # filter into a temp file first: --plan may BE $outdir/plan.txt from an earlier run
+      grep -v '^[[:space:]]*\(#.*\)\{0,1\}$' "$plan" >"$outdir/plan.txt.new" || true
+      mv "$outdir/plan.txt.new" "$outdir/plan.txt"
       planned_by="your list ($plan)"
     else
       printf '{"type":"object","additionalProperties":false,"required":["shots"],"properties":{"shots":{"type":"array","minItems":%d,"maxItems":%d,"items":{"type":"string"}}}}\n' \
@@ -640,30 +657,31 @@ for f in json.loads(sys.argv[1])["shots"]: print(" ".join(str(f).split()))' "$js
     [[ $n -ge 2 ]] || { say "an angle pack needs at least 2 shots; the plan has $n"; exit 1; }
     say "planned $n angles${planned_by:+ ($planned_by)}; painting them on $painter ($([[ -n "$anchor" ]] && echo 'all from shot 1' || echo 'each from the one before'))"
     look="${style:-Real photograph, natural light, true skin texture, shot on a cinema camera}"
-    shot_file() { local e; for e in png jpg jpeg webp; do [[ -f "$outdir/angle-$1.$e" ]] && { echo "$outdir/angle-$1.$e"; return 0; }; done; return 1; }
-    paint_angle() {  # paint_angle K PREV_FILE|""
-      local k="$1" prev="$2" nn p
-      nn="$(printf '%02d' "$k")"
+    shot_file() { shot_at "$outdir/angle-$1"; }
+    paint_angle() {  # paint_angle K PREV_FILE|"" PREV_NUMBER
+      local k="$1" prev="$2" pk="${3:-1}" nn p
+      nn="$(printf '%02d' "$k")"; set_aside "$outdir/angle-$nn"
       if [[ -z "$prev" ]]; then
         p="B-roll shot 1 of $n. ${subject}. Camera: ${descs[0]}. Keep the person in the reference photo exactly: face, hair, build, skin. ${look}. No text, no letters, no captions, no watermark."
         bash "$here/subpowers" image "$p" "$outdir/angle-$nn.png" --painter "$painter" --size "$size" ${refargs[@]+"${refargs[@]}"} >/dev/null
       else
-        p="B-roll shot $k of $n of the same scene. The first reference image is shot $([[ -n "$anchor" ]] && echo 1 || echo $((k-1))) of this pack: keep the same person, face, outfit, place, props, light and color grade exactly. Change ONLY the camera: ${descs[$((k-1))]}. ${subject}. ${look}. No text, no letters, no captions, no watermark."
+        p="B-roll shot $k of $n of the same scene. The first reference image is shot $pk of this pack: keep the same person, face, outfit, place, props, light and color grade exactly. Change ONLY the camera: ${descs[$((k-1))]}. ${subject}. ${look}. No text, no letters, no captions, no watermark."
         bash "$here/subpowers" image "$p" "$outdir/angle-$nn.png" --painter "$painter" --size "$size" --ref "$prev" ${refargs[@]+"${refargs[@]}"} >/dev/null
       fi
     }
     paint_angle 1 "" || { say "shot 1 did not paint; nothing to chain from"; exit 1; }
     first="$(shot_file 01)" || { say "shot 1 did not paint; nothing to chain from"; exit 1; }
     if [[ -z "$anchor" ]]; then
-      prev="$first"
+      prev="$first"; prevk=1
       for ((k = 2; k <= n; k++)); do
-        paint_angle "$k" "$prev" || say "shot $k failed; the pack goes on without it"
-        prev="$(shot_file "$(printf '%02d' "$k")")" || prev="$prev"
+        paint_angle "$k" "$prev" "$prevk" || say "shot $k failed; the pack goes on without it"
+        # keep chaining from the last shot that really painted, and say which one it is
+        if nf="$(shot_file "$(printf '%02d' "$k")")"; then prev="$nf"; prevk=$k; fi
       done
     else
       max="${SUBPOWERS_PARALLEL:-3}"; pids=()
       for ((k = 2; k <= n; k++)); do
-        ( paint_angle "$k" "$first" ) & pids+=($!)
+        ( paint_angle "$k" "$first" 1 ) & pids+=($!)
         if [[ ${#pids[@]} -ge $max ]]; then wait "${pids[0]}" || say "a shot failed; the pack goes on without it"; pids=("${pids[@]:1}"); fi
       done
       for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid" || say "a shot failed; the pack goes on without it"; done
@@ -1063,16 +1081,22 @@ for f in json.loads(sys.argv[1])["frames"]: print(" ".join(str(f).split()))' "$j
           esac
         done
         [[ ${#imgs[@]} -ge 1 ]] || { say "usage: subpowers refs add NAME [--kind person|style] IMG..."; exit 2; }
-        [[ ${#imgs[@]} -le 10 || "$kind" != style ]] || { say "a style set takes at most 10 references"; exit 2; }
-        dir="$HOME_DIR/refs/$name"; mkdir -p "$dir"
-        [[ -n "$kind" ]] && printf '%s\n' "$kind" > "$dir/.kind"
+        dir="$HOME_DIR/refs/$name"
+        have_n=0; [[ -d "$dir" ]] && have_n="$(ref_files "$name" 2>/dev/null | grep -c . || true)"
+        if [[ "$kind" == style ]] || ref_is_style "$name"; then   # the cap counts stills already in the set
+          [[ $((have_n + ${#imgs[@]})) -le 10 ]] || { say "a style set takes at most 10 references ($name has $have_n)"; exit 2; }
+        fi
+        mkdir -p "$dir"; added=0
         for img in "${imgs[@]}"; do
           [[ -f "$img" ]] || { say "missing: $img"; continue; }
+          added=$((added+1))
           base="$(basename "$img")"; ext="$(printf '%s' "${base##*.}" | tr '[:upper:]' '[:lower:]')"
           if [[ "$ext" == heic || "$ext" == heif ]] && command -v sips >/dev/null 2>&1; then
             sips -s format jpeg "$img" --out "$dir/${base%.*}.jpg" >/dev/null && echo "$dir/${base%.*}.jpg"
           else cp "$img" "$dir/$base" && echo "$dir/$base"; fi
         done
+        [[ $added -ge 1 ]] || { say "no image was added, so $name was left as it was"; exit 2; }
+        [[ -n "$kind" ]] && printf '%s\n' "$kind" > "$dir/.kind"   # only after a still really landed
         ;;
       list)
         if [[ $# -ge 1 ]]; then ref_files "$1"; else ls -1 "$HOME_DIR/refs" 2>/dev/null || say "no reference sets yet"; fi
@@ -1127,6 +1151,7 @@ for p in (json.loads(sys.argv[1]).get("ref_images") or [])[:1]: print(p)' "$cjso
           [[ $# -ge 2 ]] || usage
           rf="$(ref_files "$2")" || exit 3
           while IFS= read -r f; do [[ -n "$f" ]] && { vargs+=(--ref "$f"); has_src=1; }; done <<< "$rf"
+          if ref_is_style "$2"; then prompt="$prompt. $STYLE_SET_TEXT"; fi
           shift 2 ;;
         --aspect) [[ $# -ge 2 ]] || usage; aspect="$2"; vargs+=("$1" "$2"); shift 2 ;;
         --painter)
