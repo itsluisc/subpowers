@@ -26,6 +26,8 @@
 #   subpowers restyle VIDEO out.mp4 --prompt "..." [--fps 5] [--max-frames 60] [--steady] [--painter P] [--refs NAME] [--palette NAME] [--resume]
 #                                                       video to stills, each repainted from its own frame, back to video with the original sound
 #                                                       (give it a clip already cut to length; it never trims, so it stays clear of the cut lock)
+#   subpowers layers IMG OUTDIR [--inks 3] [--painter P] [--local] [--into PROJECT]
+#                                                       split a finished design into one transparent layer per ink, so each can move on its own
 #   subpowers refs add NAME IMG...  |  refs list [NAME]  |  refs path NAME
 #   subpowers slideshow OUT.webp IMG... [--width 880]    looping slider of your picks (plays in any README)
 #   subpowers stopmotion "<concept>" out.mp4 [--frames 8] [--fps 6] [--chain] [--plan frames.txt] [--refs NAME] [--audio bed.m4a] [--resume]
@@ -960,6 +962,92 @@ for f in json.loads(sys.argv[1])["frames"]: print(" ".join(str(f).split()))' "$j
     python3 "$here/library" add "$out" >/dev/null 2>&1 || true
     if [[ -n "$into" ]]; then into_end "$out" video "$rprompt"; exit 0; fi
     echo "$out"
+    ;;
+  layers|inks)
+    # One finished design in, one transparent layer per ink out, so each layer can move on its own
+    # (Luis's saved references, 2026-12-18). The inks are measured from the design (k-means, as `palette`);
+    # each is painted alone on a flat key colour far from every ink, then the key is made transparent here.
+    # --local skips the painters: every pixel goes to its nearest ink (exact and free, but hidden parts stay holes).
+    [[ $# -ge 2 ]] || usage
+    design="$1"; outdir="$2"; shift 2
+    painter="$(norm_painter "${SUBPOWERS_PAINTER:-auto}")"; ninks=3; local_split=""; ink_pal=""
+    while [[ $# -gt 0 ]]; do
+      if into_opt "$@"; then shift "$INTO_EAT"; continue; fi
+      case "$1" in
+        --inks) [[ $# -ge 2 ]] || usage; ninks="$2"; shift 2 ;;
+        --painter) [[ $# -ge 2 ]] || usage; painter="$(norm_painter "$2")"; shift 2 ;;
+        --palette) [[ $# -ge 2 ]] || usage; ink_pal="$2"; shift 2 ;;
+        --local) local_split=1; shift ;;
+        *) say "unknown layers option: $1"; exit 2 ;;
+      esac
+    done
+    into_check
+    [[ -f "$design" ]] || { say "design not found: $design"; exit 2; }
+    [[ "$ninks" =~ ^[0-9]+$ && $ninks -ge 2 && $ninks -le 8 ]] || { say "--inks is 2 to 8"; exit 2; }
+    if [[ "$painter" == all ]]; then say "layers uses one painter (a second painter redraws the design); pick one or leave auto"; exit 2; fi
+    python3 -c 'import PIL' 2>/dev/null || { say "layers needs Pillow to find the inks and make the ground transparent (python3 -m pip install --user pillow)"; exit 3; }
+    t0=$(date +%s); mkdir -p "$outdir"; outdir="$(cd "$outdir" && pwd)"
+    if [[ -n "$ink_pal" ]]; then
+      inkline="$(python3 "$here/palette" hex "$ink_pal")" || exit $?
+      read -r -a inkarr <<<"$inkline"
+      key="$(python3 "$here/palette" layer-keycolor "${inkarr[@]}")" || exit 1
+    else
+      plan="$(python3 "$here/palette" layer-plan "$design" "$ninks")" || { say "could not measure the inks of $design"; exit 1; }
+      read -r -a inkarr <<<"$(sed -n 1p <<<"$plan")"; key="$(sed -n 2p <<<"$plan")"
+    fi
+    n=${#inkarr[@]}
+    [[ $n -ge 1 ]] || { say "no inks found in $design"; exit 1; }
+    size="$(python3 "$here/imgops" dims "$design")" || { say "could not read the size of $design"; exit 1; }
+    rm -f "$outdir"/ink-[0-9][0-9].png
+    if [[ -n "$local_split" ]]; then
+      mode="split by colour, no painting"
+      python3 "$here/palette" layer-split "$design" "$outdir" "${inkarr[@]}" >/dev/null || { say "could not split $design"; exit 1; }
+    else
+      if [[ "$painter" == auto ]]; then
+        painter="$(connected)"; painter="${painter%% *}"
+        [[ -n "$painter" ]] || { say "no painter is connected. Run: subpowers doctor (or pass --local to split by colour)"; exit 3; }
+      fi
+      mode="one paint per ink on $painter, each on a flat $key ground, keyed out here"
+      say "$n inks (${inkarr[*]}); painting one layer per ink on $painter on a flat $key ground"
+      paint_ink() {  # paint_ink K
+        local k="$1" nn hex p raw e
+        nn="$(printf '%02d' "$k")"; hex="${inkarr[$((k-1))]}"
+        p="Colour separation of the reference design: ink layer $k of $n. Draw only the parts of the design printed in ink $hex, in that one flat ink, at exactly the same positions, sizes, outlines and framing as in the reference, on the same canvas. Where this ink is hidden behind another ink, complete its shape naturally so the layer can move on its own. Everything else is a flat solid $key ground: no other inks, no texture, no gradient, no shadow, no paper. No text that is not in the reference."
+        bash "$here/subpowers" image "$p" "$outdir/ink-$nn.painted.png" --painter "$painter" --size "$size" --ref "$design" >/dev/null </dev/null || return 1
+        raw=""; for e in png jpg jpeg webp; do [[ -f "$outdir/ink-$nn.painted.$e" ]] && { raw="$outdir/ink-$nn.painted.$e"; break; }; done
+        [[ -n "$raw" ]] || return 1
+        python3 "$here/palette" layer-key "$raw" "$key" "$outdir/ink-$nn.png" >/dev/null
+      }
+      max="${SUBPOWERS_PARALLEL:-3}"; pids=()
+      for ((k = 1; k <= n; k++)); do
+        ( paint_ink "$k" ) & pids+=($!)
+        if [[ ${#pids[@]} -ge $max ]]; then wait "${pids[0]}" || say "an ink failed; the others still count"; pids=("${pids[@]:1}"); fi
+      done
+      for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid" || say "an ink failed; the others still count"; done
+    fi
+    layers=(); while IFS= read -r f; do [[ -n "$f" ]] && layers+=("$f"); done < <(find "$outdir" -maxdepth 1 -name 'ink-[0-9][0-9].png' | sort)
+    say "${#layers[@]} of $n ink layers made"
+    [[ ${#layers[@]} -ge 1 ]] || exit 1
+    python3 "$here/palette" layer-sheet "$outdir/layers.jpg" "$design" "${layers[@]}" >/dev/null || say "could not draw the layer sheet; every layer is still saved"
+    { echo "subpowers layers receipt"
+      echo "door: subpowers layers"
+      echo "design: $(cd "$(dirname "$design")" && pwd)/$(basename "$design") ($size)"
+      echo "inks (bottom to top, biggest first): ${inkarr[*]}"
+      echo "key ground: $key"
+      echo "mode: $mode"
+      echo "layers: ${#layers[@]} of $n"
+      echo "took: $(( $(date +%s) - t0 )) s"
+    } >"$outdir/layers.prompt.txt"
+    if [[ -n "$into" ]]; then
+      k=0
+      for f in "${layers[@]}"; do
+        k=$((k+1))
+        python3 "$here/hf-into" add --project "$into" --file "$f" --kind image --name "ink-$k" \
+          --prompt "ink $k of $n (${inkarr[$((k-1))]}) from $(basename "$design")" ${into_args[@]+"${into_args[@]}"} ${into_add[@]+"${into_add[@]}"} \
+          || { say "ink $k was not mounted (fix the project, then: subpowers hf add --project \"$into\" --file \"$f\")"; exit 1; }
+      done
+    fi
+    if [[ -f "$outdir/layers.jpg" ]]; then echo "$outdir/layers.jpg"; else echo "$outdir"; fi
     ;;
   refs)
     sub="${1:-list}"; [[ $# -gt 0 ]] && shift

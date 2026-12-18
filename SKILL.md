@@ -32,6 +32,8 @@ subpowers video "<prompt>" /abs/out.mp4 [--painter grok|higgsfield] [--model see
 subpowers storyboard shots.txt /abs/outdir [--refs NAME] [--painter P] [--style "..."] [--chain]
 subpowers angles "<subject>" /abs/outdir --refs NAME [--shots 12] [--anchor] [--plan angles.txt]
 subpowers palette still1.jpg still2.jpg [--colors 6] --save NAME   # measure a hex palette; then: image ... --palette NAME
+subpowers restyle clip.mp4 /abs/out.mp4 --prompt "pencil scribble on paper" [--fps 5] [--steady]
+subpowers layers design.png /abs/outdir [--inks 3] [--local] [--into PROJECT]
 subpowers powers      # connected subscriptions, video engines, and MCP readiness
 subpowers doctor      # live-checks every painter and names the exact fix
 subpowers --version   # installed version
@@ -102,6 +104,7 @@ subpowers --version   # installed version
 - **Angle packs (B-roll from one photo):** `subpowers angles "<subject>" OUTDIR --refs luis` has a subscription write N camera setups that change only the camera (angle, distance, height, lens), paints shot 1 from the photo, then paints each shot from the shot before plus the photo, so face, outfit, place and light hold. Output: `angle-NN.png`, `angles.jpg` sheet, `angles.prompt.txt` receipt. `--anchor` paints every shot from shot 1 instead. Use it for reel B-roll packs. Source: ohneis652's chain reference loop (`~/.claude/skills/ohneis652-style/references/2026-12-18-45-saved-reels-playbook.md`).
 - **Chained storyboards:** `storyboard --chain` paints shots in order, each from the one before, for a sequence that must keep the same people and place.
 - **Restyle a clip (no rotoscoping):** `subpowers restyle CLIP.mp4 out.mp4 --prompt "pencil scribble on paper" [--fps 5] [--steady]` pulls stills at `--fps` (5 reads hand-made), paints each one with its own frame as the reference so poses and framing hold, and rebuilds the clip with the stop-motion encoder under the clip's own sound. `--steady` also matches every frame to restyled frame 1 (less flicker). A still that fails holds the frame before it so the sound stays in sync; `--resume` paints only the missing ones. Every still is one paint: 2 s at 5 fps = 10 paints, capped by `--max-frames 60`. It never trims (a trim is a cut, and cuts go through the editing door and its ffmpeg lock): give it a clip already cut to length. `--into PROJECT` mounts the result as one layer.
+- **Ink layers (animate each part on its own):** `subpowers layers DESIGN.png OUTDIR --inks 3` measures the design's inks, paints each ink alone on a flat key colour far from every ink (painters cannot paint transparency), and keys that colour out here: `ink-NN.png` (RGBA, bottom to top, biggest ink first), `layers.jpg` sheet (original, each layer on a checkerboard, stacked again), `stack.png`, `layers.prompt.txt`. Painted layers complete the parts one ink hides behind another. `--local` skips painting and gives each pixel to its nearest ink (exact and free; hidden parts stay holes). `--palette NAME` names the inks yourself. `--into PROJECT` mounts every ink as its own HyperFrames layer. Needs Pillow.
 - **Stop-motion:** `subpowers stopmotion "<concept>" out.mp4` plans frames via `subpowers think`, anchors every frame to frame 1 (`--chain` optional), and encodes H.264 `.mp4` + looping `.webp` (`--resume` skips finished frames).
 
 ## Into a HyperFrames Project (`--into PROJECT`)
@@ -151,3 +154,4 @@ subpowers hf remove --project PROJECT --layer gen-<slug>
 - `.claude-plugin/` + `.mcp.json` + `commands/`: Claude Code native plugin.
 - `plugin.json` + `mcp_config.json` + `rules/subpowers.mdc` + `skills/subpowers/SKILL.md`: Antigravity & cross-harness native plugin.
 - `bin/doctor`, `bin/canary`, `bin/hf-into`, `bin/set-plate`, `install.sh`.
+- `bin/palette`: hex palettes (`subpowers palette`) and the ink helpers behind `subpowers layers`.

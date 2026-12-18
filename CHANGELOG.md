@@ -7,6 +7,7 @@ One line per change, with the why. Newest first.
 - `docs/prompt-moves.md`: ohneis652 prompt moves and recipes from the 87 saved references.
 
 ### Added
+- `subpowers layers DESIGN OUTDIR --inks 3 [--local] [--into PROJECT]`: one transparent layer per ink (each painted on a flat key colour, keyed out here), a sheet and the layers stacked again; `--into` mounts each ink as its own HyperFrames layer. Why: split a finished design so each part animates on its own (U09).
 - `subpowers restyle CLIP out.mp4 --prompt "..." [--fps 5] [--steady]`: video to stills, each painted from its own frame, back to video with the original sound. Why: the scribble or stop-motion look on real footage without rotoscoping (U04). It never trims, so it stays clear of the agent ffmpeg cut lock.
 - `image --models soul_2,nano_banana_3,...`: the council board also gets one labeled tile per Higgsfield model (or only those with `--painter higgsfield`). Why: same prompt across models as one labeled grid, to pick a model per job and to post as a lead magnet (U13).
 - `subpowers voice music --from-video CUT.mp4` scores a bed to the finished cut with ElevenLabs video-to-music and writes it beside the cut. Why: the cut itself sets pace and mood better than a text prompt (U11).

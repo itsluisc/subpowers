@@ -12,7 +12,14 @@ Usage:
   palette show NAME                                     its hex list with each colour's share
   palette hex NAME|"#112233,#445566"                    hex codes on one line (what --palette appends)
 
-Measuring needs Pillow; `list`, `show` and `hex` do not.
+Used by `subpowers layers` (not for people):
+  palette layer-plan IMG N                  line 1: N ink hex codes, biggest first; line 2: a key colour far from all of them
+  palette layer-keycolor HEX...            the key colour for inks you named yourself
+  palette layer-key RAW KEYHEX OUT.png      the painted layer with its flat key background made transparent
+  palette layer-split IMG OUTDIR HEX...     no painting: every pixel goes to its nearest ink, one RGBA file per ink
+  palette layer-sheet OUT.jpg IMG LAYER...  original, each layer on a checkerboard, and the layers stacked again (stack.png beside OUT)
+
+Measuring, keying and sheets need Pillow; `list`, `show` and `hex` do not.
 Exit: 0 done, 1 failed, 2 usage, 3 Pillow missing.
 """
 from __future__ import annotations
@@ -245,12 +252,164 @@ def cmd_list(_argv: list[str]) -> int:
     return 0
 
 
+# ---- layers (subpowers layers) -----------------------------------------------------------------
+
+def key_for(inks) -> str:
+    """A flat background colour as far as possible from every ink, so it keys out cleanly."""
+    cands = ["#FFFFFF", "#000000", "#00FF00", "#FF00FF", "#00FFFF", "#0000FF"]
+    rgbs = [from_hex(h) for h in inks]
+    return max(cands, key=lambda c: min(d2(from_hex(c), r) for r in rgbs) if rgbs else 0)
+
+
+def cmd_layer_plan(argv: list[str]) -> int:
+    if len(argv) != 2:
+        say("usage: palette layer-plan IMG N"); return 2
+    n = int(argv[1])
+    colors = kmeans(weighted_points([argv[0]]), n)
+    if not colors:
+        say(f"could not read {argv[0]}"); return 1
+    inks = [h for h, _ in colors]
+    print(" ".join(inks))
+    print(key_for(inks))
+    return 0
+
+
+def cmd_layer_keycolor(argv: list[str]) -> int:
+    bad = [h for h in argv if not HEX_RE.match(h)]
+    if not argv or bad:
+        say("usage: palette layer-keycolor HEX..."); return 2
+    print(key_for(argv))
+    return 0
+
+
+def alpha_from_key(px, key, lo=40.0, hi=110.0) -> int:
+    d = d2(px, key) ** 0.5
+    if d <= lo:
+        return 0
+    if d >= hi:
+        return 255
+    t = (d - lo) / (hi - lo)
+    return int(round(255 * t * t * (3 - 2 * t)))
+
+
+def cmd_layer_key(argv: list[str]) -> int:
+    if len(argv) != 3:
+        say("usage: palette layer-key RAW KEYHEX OUT.png"); return 2
+    Image, *_ = need_pil()
+    raw, key, out = argv[0], from_hex(argv[1]), argv[2]
+    with Image.open(raw) as im:
+        im = im.convert("RGB")
+    lut = {}
+    a = Image.new("L", im.size)
+    data = list(im.getdata())
+    vals = []
+    for px in data:
+        v = lut.get(px)
+        if v is None:
+            v = lut[px] = alpha_from_key(px, key)
+        vals.append(v)
+    a.putdata(vals)
+    rgba = im.convert("RGBA")
+    rgba.putalpha(a)
+    rgba.save(out)
+    kept = sum(1 for v in vals if v > 0) / max(1, len(vals))
+    print(f"{out} {kept * 100:.1f}%")
+    return 0
+
+
+def cmd_layer_split(argv: list[str]) -> int:
+    if len(argv) < 3:
+        say("usage: palette layer-split IMG OUTDIR HEX..."); return 2
+    Image, *_ = need_pil()
+    src, outdir, inks = argv[0], Path(argv[1]), [from_hex(h) for h in argv[2:]]
+    with Image.open(src) as im:
+        im = im.convert("RGB")
+    data = list(im.getdata())
+    near = {}
+    idx = []
+    for px in data:
+        j = near.get(px)
+        if j is None:
+            j = near[px] = min(range(len(inks)), key=lambda i: d2(px, inks[i]))
+        idx.append(j)
+    outdir.mkdir(parents=True, exist_ok=True)
+    for i in range(len(inks)):
+        a = Image.new("L", im.size)
+        a.putdata([255 if j == i else 0 for j in idx])
+        lay = im.convert("RGBA")
+        lay.putalpha(a)
+        f = outdir / f"ink-{i + 1:02d}.png"
+        lay.save(f)
+        print(f)
+    return 0
+
+
+def checker(size, sq=24):
+    Image, ImageDraw, *_ = need_pil()
+    im = Image.new("RGB", size, (236, 236, 236))
+    d = ImageDraw.Draw(im)
+    for y in range(0, size[1], sq):
+        for x in range(0, size[0], sq):
+            if (x // sq + y // sq) % 2:
+                d.rectangle([x, y, x + sq - 1, y + sq - 1], fill=(206, 206, 206))
+    return im
+
+
+def cmd_layer_sheet(argv: list[str]) -> int:
+    if len(argv) < 3:
+        say("usage: palette layer-sheet OUT.jpg IMG LAYER..."); return 2
+    Image, ImageDraw, ImageFont, _ = need_pil()
+    out, orig, layers = Path(argv[0]), argv[1], argv[2:]
+    with Image.open(orig) as im:
+        base = im.convert("RGB")
+    W, H = base.size
+    lays = []
+    for p in layers:
+        with Image.open(p) as im:
+            lays.append(im.convert("RGBA").resize((W, H)))
+    stack = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    for lay in lays:
+        stack.alpha_composite(lay)
+    stack.save(out.parent / "stack.png")
+    tiles = [("Original", base)]
+    for i, lay in enumerate(lays):
+        bg = checker((W, H)).convert("RGBA")
+        bg.alpha_composite(lay)
+        tiles.append((f"Ink {i + 1}", bg.convert("RGB")))
+    bg = checker((W, H)).convert("RGBA")
+    bg.alpha_composite(stack)
+    tiles.append(("Stacked again", bg.convert("RGB")))
+    th = 520
+    tiles = [(t, im.resize((max(1, int(im.width * th / im.height)), th))) for t, im in tiles]
+    per = 3 if len(tiles) > 4 else len(tiles)
+    rows = [tiles[i:i + per] for i in range(0, len(tiles), per)]
+    SW = max(sum(im.width for _, im in r) + 20 * (len(r) - 1) for r in rows)
+    sheet = Image.new("RGB", (SW, len(rows) * (th + 60)), (255, 255, 255))
+    d = ImageDraw.Draw(sheet)
+    try:
+        font = ImageFont.truetype("/System/Library/Fonts/HelveticaNeue.ttc", 28)
+    except Exception:
+        font = ImageFont.load_default()
+    y = 0
+    for r in rows:
+        x = 0
+        for t, im in r:
+            d.text((x + 6, y + 14), t, fill=(30, 30, 30), font=font)
+            sheet.paste(im, (x, y + 56))
+            x += im.width + 20
+        y += th + 60
+    sheet.save(out, quality=86)
+    print(out)
+    return 0
+
+
 def main(argv: list[str]) -> int:
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(__doc__.strip(), file=sys.stderr)
         return 0 if argv else 2
     sub, rest = argv[0], argv[1:]
-    table = {"list": cmd_list, "show": cmd_show, "hex": cmd_hex}
+    table = {"list": cmd_list, "show": cmd_show, "hex": cmd_hex, "layer-plan": cmd_layer_plan,
+             "layer-key": cmd_layer_key, "layer-keycolor": cmd_layer_keycolor, "layer-split": cmd_layer_split, "layer-sheet": cmd_layer_sheet}
     if sub in table:
         return table[sub](rest)
     return cmd_measure(argv)

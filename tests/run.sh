@@ -773,6 +773,12 @@ echo "== palette, model grids, restyle, layers, video-to-music (upgrades from Lu
 mkpath "$T/path-media" codex agy grok curl higgsfield ffmpeg elevenlabs
 if [[ -n "${SUBPOWERS_TEST_SIPS:-}" ]] && p="$(type -P sips)"; then ln -sf "$p" "$T/path-media/sips"; fi
 mkimg() { python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), tuple(int(x) for x in sys.argv[5].split(",")))' "$stubs" "$@"; }
+mkdesign() {  # mkdesign PATH: a white card with a red block and a blue disc (needs the Pillow the cases see)
+  env -i HOME="$T" PATH="$P" ${PYP:+"PYTHONPATH=$PYP"} python3 -c 'import sys
+from PIL import Image, ImageDraw
+im = Image.new("RGB", (160, 160), (255, 255, 255)); d = ImageDraw.Draw(im)
+d.rectangle([10, 10, 90, 90], fill=(220, 30, 30)); d.ellipse([70, 70, 150, 150], fill=(20, 40, 200)); im.save(sys.argv[1])' "$1"
+}
 
 newcase "palette: hex codes measured from stills, biggest first, saved by name with a swatch"
 mkimg "$C/a.png" 64 64 200,90,40; mkimg "$C/b.png" 64 64 20,40,160
@@ -900,6 +906,51 @@ P="$T/path-media" run bash "$bin/subpowers" restyle "$C/clip.mp4" "$C/out/r.mp4"
 check "exit 2" exits 2
 check "says why" has "$C/stderr" "never trims"
 check "ffmpeg never ran" hasnt "$C/stub.log" '"ffmpeg"'
+
+newcase "layers --local: one transparent layer per ink, split by colour, no painting"
+if pillow; then
+  mkdesign "$C/design.png"
+  run bash "$bin/subpowers" layers "$C/design.png" "$C/out/lay" --inks 3 --local
+  check "exit 0" exits 0
+  check "prints the layer sheet" printed "$C/out/lay/layers.jpg"
+  check "three ink layers" test "$(ls "$C/out/lay"/ink-0[1-3].png 2>/dev/null | wc -l | tr -d ' ')" = 3
+  check "the layers are transparent PNGs" env -i HOME="$T" PATH="$P" python3 -c 'import sys
+from PIL import Image
+for f in sys.argv[1:]:
+    im = Image.open(f); assert im.mode == "RGBA" and im.getextrema()[3][0] == 0, f' "$C/out/lay/ink-01.png" "$C/out/lay/ink-02.png" "$C/out/lay/ink-03.png"
+  check "stacked again matches the design" env -i HOME="$T" PATH="$P" python3 -c 'import sys
+from PIL import Image
+a = Image.open(sys.argv[1]).convert("RGB"); b = Image.open(sys.argv[2]).convert("RGB")
+assert a.getpixel((40, 40)) == b.getpixel((40, 40)) and a.getpixel((130, 130)) == b.getpixel((130, 130))' "$C/design.png" "$C/out/lay/stack.png"
+  check "receipt names the inks" has "$C/out/lay/layers.prompt.txt" "inks \\(bottom to top, biggest first\\): #FFFFFF"
+  check "nothing painted" paints 0
+else
+  printf 'x' >"$C/design.png"
+  run bash "$bin/subpowers" layers "$C/design.png" "$C/out/lay" --local
+  check "exit 3 without Pillow" exits 3
+fi
+
+newcase "layers: one paint per ink, each on a flat key ground, keyed out"
+if pillow; then
+  mkdesign "$C/design.png"
+  run bash "$bin/subpowers" layers "$C/design.png" "$C/out/lay" --inks 3 --painter chatgpt
+  check "exit 0" exits 0
+  check "one paint per ink" paints 3 codex
+  check "ink 2 painted from the design" has "$C/out/lay/ink-02.painted.prompt.txt" "references: 1 .*design\\."
+  check "ink 2 is told its own hex and a flat ground" has "$C/out/lay/ink-02.painted.prompt.txt" "ink layer 2 of 3.*printed in ink #[0-9A-F]{6}.*flat solid #[0-9A-F]{6} ground"
+  check "three keyed layers" test "$(ls "$C/out/lay"/ink-0[1-3].png 2>/dev/null | wc -l | tr -d ' ')" = 3
+  check "receipt says painted and keyed" has "$C/out/lay/layers.prompt.txt" "one paint per ink on chatgpt"
+fi
+
+newcase "layers --into: every ink mounted as its own HyperFrames layer"
+if pillow; then
+  mkdesign "$C/design.png"; mkdir -p "$C/proj"
+  printf '<!doctype html><html><body><div id="root" data-duration="5" data-width="1080" data-height="1920"></div></body></html>\n' >"$C/proj/index.html"
+  run SUBPOWERS_HYPERFRAMES="$stubs/hyperframes" bash "$bin/subpowers" layers "$C/design.png" "$C/out/lay" --inks 2 --local --into "$C/proj"
+  check "exit 0" exits 0
+  check "two layers in the project" test "$(ls "$C/proj/compositions" 2>/dev/null | grep -c '^gen-ink')" = 2
+  check "linted around each mount" called '"hyperframes"' '"lint"'
+fi
 
 echo
 echo "$pass passed, $fail failed"
