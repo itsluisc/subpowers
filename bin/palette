@@ -1,0 +1,454 @@
+#!/usr/bin/env python3
+"""palette: pull the real colours out of reference stills and keep them as a named hex list.
+
+Painters follow hex codes far better than colour words ("warm teal" means something different to
+every model). So the look of a client's posted frames is measured, not described: k-means over the
+pixels of the stills, biggest colour first, saved under ~/.subpowers/palettes/NAME.txt with a swatch
+beside it. `subpowers image ... --palette NAME` then appends only the hex list to the prompt.
+
+Usage:
+  palette IMG... [--colors 6] [--save NAME] [--json]   measure; prints the hex list (and the saved files)
+  palette list                                          every saved palette
+  palette show NAME                                     its hex list with each colour's share
+  palette hex NAME|"#112233,#445566"                    hex codes on one line (what --palette appends)
+
+Used by `subpowers layers` (not for people):
+  palette layer-plan IMG N                  line 1: N ink hex codes, biggest first; line 2: a key colour far from all of them
+  palette layer-keycolor HEX...            the key colour for inks you named yourself
+  palette layer-key RAW KEYHEX OUT.png      the painted layer with its flat key background made transparent
+  palette layer-split IMG OUTDIR HEX...     no painting: every pixel goes to its nearest ink, one RGBA file per ink
+  palette layer-sheet OUT.jpg IMG LAYER...  original, each layer on a checkerboard, and the layers stacked again (stack.png beside OUT)
+
+Measuring, keying and sheets need Pillow; `list`, `show` and `hex` do not.
+Exit: 0 done, 1 failed, 2 usage, 3 Pillow missing.
+"""
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+HOME_DIR = Path(os.environ.get("SUBPOWERS_HOME", str(Path.home() / ".subpowers")))
+PAL_DIR = HOME_DIR / "palettes"
+HEX_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def say(msg: str) -> None:
+    print(f"subpowers palette: {msg}", file=sys.stderr)
+
+
+def need_pil():
+    try:
+        from PIL import Image, ImageDraw, ImageFont, ImageOps  # noqa: F401
+        return Image, ImageDraw, ImageFont, ImageOps
+    except ImportError:
+        say("this needs Pillow (python3 -m pip install --user pillow)")
+        raise SystemExit(3)
+
+
+def to_hex(rgb) -> str:
+    return "#%02X%02X%02X" % tuple(int(round(c)) for c in rgb[:3])
+
+
+def from_hex(h: str):
+    h = h.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def d2(a, b) -> float:
+    return (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2
+
+
+# ---- measuring -------------------------------------------------------------------------------
+
+def weighted_points(paths: list[str], visible_only: bool = False):
+    """Every still shrunk to about 256 px and cut to its 64 main colours (median cut), with pixel counts.
+    Each image weighs the same, however big it is. visible_only (layers): clear pixels are no colour at all,
+    and a half-clear pixel counts by its coverage, instead of everything sitting on white."""
+    Image, _, _, ImageOps = need_pil()
+    pts: dict[tuple, float] = {}
+    for p in paths:
+        try:
+            with Image.open(p) as im:
+                im = ImageOps.exif_transpose(im)
+                if visible_only and (im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info)):
+                    im = im.convert("RGBA")
+                    im.thumbnail((256, 256))
+                    vis = [(px[:3], px[3] / 255.0) for px in getattr(im, "get_flattened_data", im.getdata)() if px[3] > 0]
+                    if not vis:
+                        say(f"skipping {p}: every pixel is clear")
+                        continue
+                    row = Image.new("RGB", (len(vis), 1))
+                    row.putdata([c for c, _ in vis])
+                    q = row.quantize(colors=64, method=Image.Quantize.MEDIANCUT)
+                    pal = q.getpalette()
+                    total = sum(a for _, a in vis) or 1.0
+                    for idx, (_, a) in zip(getattr(q, "get_flattened_data", q.getdata)(), vis):
+                        rgb = tuple(pal[idx * 3: idx * 3 + 3])
+                        pts[rgb] = pts.get(rgb, 0.0) + a / total
+                    continue
+                if im.mode in ("RGBA", "LA", "P"):
+                    im = im.convert("RGBA")
+                    bg = Image.new("RGBA", im.size, (255, 255, 255, 255))
+                    bg.alpha_composite(im)
+                    im = bg
+                im = im.convert("RGB")
+        except Exception as e:
+            say(f"skipping {p}: {e}")
+            continue
+        im.thumbnail((256, 256))
+        q = im.quantize(colors=64, method=Image.Quantize.MEDIANCUT)
+        pal = q.getpalette()
+        cols = q.getcolors(64 * 64) or []
+        total = float(sum(c for c, _ in cols)) or 1.0
+        for count, idx in cols:
+            rgb = tuple(pal[idx * 3: idx * 3 + 3])
+            pts[rgb] = pts.get(rgb, 0.0) + count / total
+    return list(pts.items())
+
+
+def kmeans(points, k: int, iters: int = 40):
+    """Weighted k-means. Deterministic start: the heaviest colour, then each next centre is the colour
+    with the most weight x distance from the centres so far (farthest-point k-means++ without dice)."""
+    if not points:
+        return []
+    k = min(k, len(points))
+    cents = [max(points, key=lambda pw: pw[1])[0]]
+    while len(cents) < k:
+        cents.append(max(points, key=lambda pw: pw[1] * min(d2(pw[0], c) for c in cents))[0])
+    cents = [tuple(float(x) for x in c) for c in cents]
+    for _ in range(iters):
+        acc = [[0.0, 0.0, 0.0, 0.0] for _ in cents]
+        for rgb, w in points:
+            j = min(range(len(cents)), key=lambda i: d2(rgb, cents[i]))
+            a = acc[j]
+            a[0] += rgb[0] * w; a[1] += rgb[1] * w; a[2] += rgb[2] * w; a[3] += w
+        new = [(a[0] / a[3], a[1] / a[3], a[2] / a[3]) if a[3] else c for a, c in zip(acc, cents)]
+        if all(d2(a, b) < 0.25 for a, b in zip(new, cents)):
+            cents = new
+            break
+        cents = new
+    share = [0.0] * len(cents)
+    for rgb, w in points:
+        share[min(range(len(cents)), key=lambda i: d2(rgb, cents[i]))] += w
+    tot = sum(share) or 1.0
+    out = sorted(((to_hex(c), s / tot) for c, s in zip(cents, share) if s > 0), key=lambda x: -x[1])
+    merged: list[tuple[str, float]] = []      # two centres that round to the same hex are one colour
+    for h, s in out:
+        for i, (h2, s2) in enumerate(merged):
+            if h2 == h:
+                merged[i] = (h2, s2 + s)
+                break
+        else:
+            merged.append((h, s))
+    return merged
+
+
+def swatch(colors, out: Path) -> None:
+    Image, ImageDraw, ImageFont, _ = need_pil()
+    bw, bh, lh = 180, 180, 56
+    im = Image.new("RGB", (bw * len(colors), bh + lh), (255, 255, 255))
+    d = ImageDraw.Draw(im)
+    try:
+        font = ImageFont.truetype("/System/Library/Fonts/HelveticaNeue.ttc", 22)
+    except Exception:
+        font = ImageFont.load_default()
+    for i, (h, s) in enumerate(colors):
+        d.rectangle([i * bw, 0, (i + 1) * bw - 1, bh - 1], fill=from_hex(h))
+        d.text((i * bw + 10, bh + 6), h, fill=(20, 20, 20), font=font)
+        d.text((i * bw + 10, bh + 30), f"{s * 100:.0f}%", fill=(110, 110, 110), font=font)
+    im.save(out)
+
+
+def cmd_measure(argv: list[str]) -> int:
+    imgs, k, name, as_json = [], 6, "", False
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("--colors", "-k") and i + 1 < len(argv):
+            try:
+                k = int(argv[i + 1])
+            except ValueError:
+                say("--colors is a number from 2 to 12"); return 2
+            i += 2
+        elif a == "--save" and i + 1 < len(argv):
+            name = argv[i + 1]; i += 2
+        elif a == "--json":
+            as_json = True; i += 1
+        elif a.startswith("--"):
+            say(f"unknown option: {a}"); return 2
+        else:
+            imgs.append(a); i += 1
+    if not imgs:
+        say("usage: subpowers palette IMG... [--colors 6] [--save NAME]"); return 2
+    if not 2 <= k <= 12:
+        say("--colors is a number from 2 to 12"); return 2
+    if name and not NAME_RE.match(name):
+        say(f"invalid palette name '{name}' (use only letters, numbers, ., _, -)"); return 2
+    missing = [p for p in imgs if not Path(p).is_file()]
+    if missing:
+        say(f"not found: {', '.join(missing)}"); return 2
+    pts = weighted_points(imgs)
+    if not pts:
+        say("no still could be read"); return 1
+    colors = kmeans(pts, k)
+    if as_json:
+        print(json.dumps({"colors": [{"hex": h, "share": round(s, 4)} for h, s in colors], "from": imgs}))
+    else:
+        print(" ".join(h for h, _ in colors))
+    if name:
+        PAL_DIR.mkdir(parents=True, exist_ok=True)
+        txt = PAL_DIR / f"{name}.txt"
+        lines = [f"# subpowers palette {name}, measured {_dt.date.today().isoformat()} (k-means, {len(colors)} colours, biggest first)",
+                 "# from: " + ", ".join(str(Path(p).resolve()) for p in imgs)]
+        lines += [f"{h} {s * 100:.1f}%" for h, s in colors]
+        txt.write_text("\n".join(lines) + "\n")
+        png = PAL_DIR / f"{name}.png"
+        swatch(colors, png)
+        say(f"saved '{name}': {len(colors)} colours; paint with it: subpowers image \"...\" out.png --palette {name}")
+        print(txt)
+        print(png)
+    return 0
+
+
+def read_named(name: str):
+    if not NAME_RE.match(name or ""):
+        say(f"invalid palette name '{name}'"); raise SystemExit(2)
+    f = PAL_DIR / f"{name}.txt"
+    if not f.is_file():
+        have = sorted(p.stem for p in PAL_DIR.glob("*.txt")) if PAL_DIR.is_dir() else []
+        say(f"no palette '{name}' (make one: subpowers palette IMG... --save {name})"
+            + (f"; saved: {', '.join(have)}" if have else ""))
+        raise SystemExit(3)
+    out = []
+    for line in f.read_text().splitlines():
+        parts = line.split()
+        if parts and HEX_RE.match(parts[0]):
+            out.append((parts[0].upper(), parts[1] if len(parts) > 1 else ""))
+    if not out:
+        say(f"{f} holds no hex codes"); raise SystemExit(1)
+    return out
+
+
+def cmd_hex(argv: list[str]) -> int:
+    if len(argv) != 1:
+        say('usage: subpowers palette hex NAME|"#112233,#445566"'); return 2
+    v = argv[0]
+    if v.startswith("#"):
+        codes = [c.strip().upper() for c in re.split(r"[,\s]+", v) if c.strip()]
+        bad = [c for c in codes if not HEX_RE.match(c)]
+        if bad or not codes:
+            say(f"not a hex colour: {', '.join(bad) or v} (write them like #1A2B3C)"); return 2
+    else:
+        codes = [h for h, _ in read_named(v)]
+    print(" ".join(codes))
+    return 0
+
+
+def cmd_show(argv: list[str]) -> int:
+    if len(argv) != 1:
+        say("usage: subpowers palette show NAME"); return 2
+    for h, s in read_named(argv[0]):
+        print(f"{h} {s}".rstrip())
+    png = PAL_DIR / f"{argv[0]}.png"
+    if png.is_file():
+        print(png)
+    return 0
+
+
+def cmd_list(_argv: list[str]) -> int:
+    names = sorted(p.stem for p in PAL_DIR.glob("*.txt")) if PAL_DIR.is_dir() else []
+    if not names:
+        say("no palettes yet (make one: subpowers palette IMG... --save NAME)"); return 0
+    for n in names:
+        print(f"{n}  " + " ".join(h for h, _ in read_named(n)))
+    return 0
+
+
+# ---- layers (subpowers layers) -----------------------------------------------------------------
+
+KEY_CLEAR = 110.0   # alpha_from_key's hi: an ink at least this far from the ground stays fully opaque
+
+
+def key_for(inks) -> str:
+    """A flat background colour as far as possible from every ink, so it keys out cleanly.
+    The six plain grounds come first (painters hold a plain ground best); when none of them is clear of
+    every ink (a design that uses them as inks), the whole RGB cube is searched in steps of 17."""
+    rgbs = [from_hex(h) for h in inks]
+    if not rgbs:
+        return "#FFFFFF"
+    def gap(c):
+        return min(d2(from_hex(c), r) for r in rgbs)
+    plain = max(["#FFFFFF", "#000000", "#00FF00", "#FF00FF", "#00FFFF", "#0000FF"], key=gap)
+    if gap(plain) >= KEY_CLEAR ** 2:
+        return plain
+    steps = range(0, 256, 17)
+    best = max((f"#{r:02X}{g:02X}{b:02X}" for r in steps for g in steps for b in steps), key=gap)
+    if gap(best) < KEY_CLEAR ** 2:
+        say(f"no ground colour is {KEY_CLEAR:.0f} away from every ink; nearest ink is {gap(best) ** 0.5:.0f} "
+            f"from {best}, so parts of a layer may key out")
+    return best
+
+
+def cmd_layer_plan(argv: list[str]) -> int:
+    if len(argv) != 2:
+        say("usage: palette layer-plan IMG N"); return 2
+    n = int(argv[1])
+    colors = kmeans(weighted_points([argv[0]], visible_only=True), n)
+    if not colors:
+        say(f"could not read {argv[0]}"); return 1
+    inks = [h for h, _ in colors]
+    print(" ".join(inks))
+    print(key_for(inks))
+    return 0
+
+
+def cmd_layer_keycolor(argv: list[str]) -> int:
+    bad = [h for h in argv if not HEX_RE.match(h)]
+    if not argv or bad:
+        say("usage: palette layer-keycolor HEX..."); return 2
+    print(key_for(argv))
+    return 0
+
+
+def alpha_from_key(px, key, lo=40.0, hi=110.0) -> int:
+    d = d2(px, key) ** 0.5
+    if d <= lo:
+        return 0
+    if d >= hi:
+        return 255
+    t = (d - lo) / (hi - lo)
+    return int(round(255 * t * t * (3 - 2 * t)))
+
+
+def cmd_layer_key(argv: list[str]) -> int:
+    if len(argv) != 3:
+        say("usage: palette layer-key RAW KEYHEX OUT.png"); return 2
+    Image, *_ = need_pil()
+    raw, key, out = argv[0], from_hex(argv[1]), argv[2]
+    with Image.open(raw) as im:
+        im = im.convert("RGB")
+    lut = {}
+    a = Image.new("L", im.size)
+    data = list(im.getdata())
+    vals = []
+    for px in data:
+        v = lut.get(px)
+        if v is None:
+            v = lut[px] = alpha_from_key(px, key)
+        vals.append(v)
+    a.putdata(vals)
+    rgba = im.convert("RGBA")
+    rgba.putalpha(a)
+    rgba.save(out)
+    kept = sum(1 for v in vals if v > 0) / max(1, len(vals))
+    print(f"{out} {kept * 100:.1f}%")
+    return 0
+
+
+def cmd_layer_split(argv: list[str]) -> int:
+    if len(argv) < 3:
+        say("usage: palette layer-split IMG OUTDIR HEX..."); return 2
+    Image, *_ = need_pil()
+    src, outdir, inks = argv[0], Path(argv[1]), [from_hex(h) for h in argv[2:]]
+    with Image.open(src) as im:
+        rgba = im.convert("RGBA")  # keep the source's own transparency: a clear ground stays clear in every layer
+    im = rgba.convert("RGB")
+    src_alpha = list(rgba.getchannel("A").getdata())
+    data = list(im.getdata())
+    near = {}
+    idx = []
+    for px in data:
+        j = near.get(px)
+        if j is None:
+            j = near[px] = min(range(len(inks)), key=lambda i: d2(px, inks[i]))
+        idx.append(j)
+    outdir.mkdir(parents=True, exist_ok=True)
+    for i in range(len(inks)):
+        a = Image.new("L", im.size)
+        a.putdata([sa if j == i else 0 for j, sa in zip(idx, src_alpha)])
+        lay = im.convert("RGBA")
+        lay.putalpha(a)
+        f = outdir / f"ink-{i + 1:02d}.png"
+        lay.save(f)
+        print(f)
+    return 0
+
+
+def checker(size, sq=24):
+    Image, ImageDraw, *_ = need_pil()
+    im = Image.new("RGB", size, (236, 236, 236))
+    d = ImageDraw.Draw(im)
+    for y in range(0, size[1], sq):
+        for x in range(0, size[0], sq):
+            if (x // sq + y // sq) % 2:
+                d.rectangle([x, y, x + sq - 1, y + sq - 1], fill=(206, 206, 206))
+    return im
+
+
+def cmd_layer_sheet(argv: list[str]) -> int:
+    if len(argv) < 3:
+        say("usage: palette layer-sheet OUT.jpg IMG LAYER..."); return 2
+    Image, ImageDraw, ImageFont, _ = need_pil()
+    out, orig, layers = Path(argv[0]), argv[1], argv[2:]
+    with Image.open(orig) as im:
+        base = im.convert("RGB")
+    W, H = base.size
+    lays = []
+    for p in layers:
+        with Image.open(p) as im:
+            lays.append(im.convert("RGBA").resize((W, H)))
+    stack = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    for lay in lays:
+        stack.alpha_composite(lay)
+    stack.save(out.parent / "stack.png")
+    tiles = [("Original", base)]
+    for i, lay in enumerate(lays):
+        bg = checker((W, H)).convert("RGBA")
+        bg.alpha_composite(lay)
+        tiles.append((f"Ink {i + 1}", bg.convert("RGB")))
+    bg = checker((W, H)).convert("RGBA")
+    bg.alpha_composite(stack)
+    tiles.append(("Stacked again", bg.convert("RGB")))
+    th = 520
+    tiles = [(t, im.resize((max(1, int(im.width * th / im.height)), th))) for t, im in tiles]
+    per = 3 if len(tiles) > 4 else len(tiles)
+    rows = [tiles[i:i + per] for i in range(0, len(tiles), per)]
+    SW = max(sum(im.width for _, im in r) + 20 * (len(r) - 1) for r in rows)
+    sheet = Image.new("RGB", (SW, len(rows) * (th + 60)), (255, 255, 255))
+    d = ImageDraw.Draw(sheet)
+    try:
+        font = ImageFont.truetype("/System/Library/Fonts/HelveticaNeue.ttc", 28)
+    except Exception:
+        font = ImageFont.load_default()
+    y = 0
+    for r in rows:
+        x = 0
+        for t, im in r:
+            d.text((x + 6, y + 14), t, fill=(30, 30, 30), font=font)
+            sheet.paste(im, (x, y + 56))
+            x += im.width + 20
+        y += th + 60
+    sheet.save(out, quality=86)
+    print(out)
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__.strip(), file=sys.stderr)
+        return 0 if argv else 2
+    sub, rest = argv[0], argv[1:]
+    table = {"list": cmd_list, "show": cmd_show, "hex": cmd_hex, "layer-plan": cmd_layer_plan,
+             "layer-key": cmd_layer_key, "layer-keycolor": cmd_layer_keycolor, "layer-split": cmd_layer_split, "layer-sheet": cmd_layer_sheet}
+    if sub in table:
+        return table[sub](rest)
+    return cmd_measure(argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

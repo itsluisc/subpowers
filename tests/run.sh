@@ -277,6 +277,129 @@ check "exit 0" exits 0
 check "frame 3 was painted from frame 2" has "$C/out/boat.frames/frame-03.prompt.txt" "references: 1 .*frame-02"
 check "receipt says chained" has "$C/out/boat.prompt.txt" "mode: chained"
 
+newcase "angles: one photo, 4 camera setups planned, each shot painted from the one before"
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], 1080, 1920)' "$stubs" "$C/me.png"
+run bash "$bin/subpowers" angles "Luis at his desk editing a reel" "$C/out/pack" --ref "$C/me.png" --shots 4
+check "exit 0" exits 0
+check "four angles painted" paints 4 codex
+check "the plan was asked for exactly 4 camera setups" called '"codex"' 'exactly 4 camera setups'
+check "the planner is told to change only the camera" called '"codex"' 'Change ONLY the camera'
+check "the plan is kept" has "$C/out/pack/plan.txt" "stub shot 4"
+check "shot 3 was painted from shot 2" has "$C/out/pack/angle-03.prompt.txt" "references: 2 .*angle-02.*me\."
+check "shot 3 keeps the photo of the person" has "$C/out/pack/angle-03.prompt.txt" "references: 2 .*me\."
+check "receipt says chained" has "$C/out/pack/angles.prompt.txt" "mode: chained"
+check "receipt keeps the subject" has "$C/out/pack/angles.prompt.txt" "Luis at his desk editing a reel"
+check "says 4 of 4" has "$C/stderr" "4 of 4 angles painted"
+
+newcase "angles --anchor: every shot painted from shot 1"
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], 1080, 1920)' "$stubs" "$C/me.png"
+run bash "$bin/subpowers" angles "Luis at his desk" "$C/out/pack" --ref "$C/me.png" --shots 3 --anchor
+check "exit 0" exits 0
+check "shot 3 was painted from shot 1" has "$C/out/pack/angle-03.prompt.txt" "references: 2 .*angle-01"
+check "receipt says anchored" has "$C/out/pack/angles.prompt.txt" "mode: anchored"
+
+newcase "angles: needs a photo to start from"
+run bash "$bin/subpowers" angles "Luis at his desk" "$C/out/pack"
+check "exit 2" exits 2
+check "says to add a photo" has "$C/stderr" "starts from a photo"
+check "nothing painted" paints 0
+
+newcase "angles --plan: your own camera list, no planner call"
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], 1080, 1920)' "$stubs" "$C/me.png"
+printf 'wide shot from the doorway\nclose-up of hands on the keyboard\n' >"$C/angles.txt"
+run bash "$bin/subpowers" angles "Luis at his desk" "$C/out/pack" --ref "$C/me.png" --plan "$C/angles.txt"
+check "exit 0" exits 0
+check "two shots, one per line" paints 2 codex
+check "no planner call" hasnt "$C/stub.log" '"codex-think"'
+
+newcase "storyboard --chain: each shot painted from the one before, in order"
+printf 'a fox wakes up\na fox finds a scarf\na fox wears the scarf\n' >"$C/shots.txt"
+run bash "$bin/subpowers" storyboard "$C/shots.txt" "$C/out/board" --painter chatgpt --chain
+check "exit 0" exits 0
+check "3 of 3 shots" has "$C/stderr" "3 of 3 shots painted"
+check "shot 3 was painted from shot 2" has "$C/out/board/shot-03.prompt.txt" "references: 1 .*shot-02"
+check "shot 1 has no previous shot" hasnt "$C/out/board/shot-01.prompt.txt" "references: 1 .*shot-"
+
+newcase "refs --kind style: a named look, painted as look only"
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], 800, 800)' "$stubs" "$C/look.png"
+run bash "$bin/subpowers" refs add ryan-gym-grade --kind style "$C/look.png"
+check "exit 0" exits 0
+check "the set is marked style" has "$C/home/.subpowers/refs/ryan-gym-grade/.kind" "^style$"
+run bash "$bin/subpowers" image "a kettlebell on a gym floor" "$C/out/kb.png" --refs ryan-gym-grade --painter chatgpt
+check "exit 0" exits 0
+check "the look is passed as a reference" has "$C/out/kb.prompt.txt" "references: 1"
+check "the painter is told to copy the look, never the subject" has "$C/out/kb.prompt.txt" "Never copy their subject"
+
+newcase "refs: a person set adds no style line"
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], 800, 800)' "$stubs" "$C/face.png"
+run bash "$bin/subpowers" refs add pat "$C/face.png"
+run bash "$bin/subpowers" image "pat at a desk" "$C/out/pat.png" --refs pat --painter chatgpt
+check "exit 0" exits 0
+check "no style line" hasnt "$C/out/pat.prompt.txt" "Never copy their subject"
+
+newcase "refs --kind style: at most 10 references"
+for i in $(seq 1 11); do python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], 64, 64)' "$stubs" "$C/s$i.png"; done
+run bash "$bin/subpowers" refs add big --kind style $(for i in $(seq 1 11); do printf '%s ' "$C/s$i.png"; done)
+check "exit 2" exits 2
+
+newcase "angles: a failed middle shot; the next one chains from the last real shot and says so"
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], 1080, 1920)' "$stubs" "$C/me.png"
+printf 'FIRSTCAM wide\nSECONDCAM close-up\nTHIRDCAM overhead\n' >"$C/angles.txt"
+run STUB_CODEX_FAIL_MATCH=SECONDCAM bash "$bin/subpowers" angles "Luis at his desk" "$C/out/pack" --ref "$C/me.png" --plan "$C/angles.txt"
+check "exit 0" exits 0
+check "says 2 of 3" has "$C/stderr" "2 of 3 angles painted"
+check "shot 3 was painted from shot 1, the last real shot" has "$C/out/pack/angle-03.prompt.txt" "references: 2 .*angle-01"
+check "shot 3 is told its reference is shot 1" has "$C/out/pack/angle-03.prompt.txt" "reference image is shot 1 of this pack"
+check "shot 3 keeps its own camera setup" has "$C/out/pack/angle-03.prompt.txt" "THIRDCAM"
+
+newcase "angles: a leftover file from an earlier run never counts as this run's shot"
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], 1080, 1920)' "$stubs" "$C/me.png"
+mkdir -p "$C/out/pack"; python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], 64, 64)' "$stubs" "$C/out/pack/angle-02.jpg"
+printf 'FIRSTCAM wide\nSECONDCAM close-up\nTHIRDCAM overhead\n' >"$C/angles.txt"
+run STUB_CODEX_FAIL_MATCH=SECONDCAM bash "$bin/subpowers" angles "Luis at his desk" "$C/out/pack" --ref "$C/me.png" --plan "$C/angles.txt"
+check "exit 0" exits 0
+check "says 2 of 3, not 3" has "$C/stderr" "2 of 3 angles painted"
+check "the old file was set aside, not deleted" test -n "$(ls "$C/out/pack/.previous"/angle-02-* 2>/dev/null)"
+check "shot 3 did not chain from the old file" hasnt "$C/out/pack/angle-03.prompt.txt" "references: 2 .*angle-02"
+
+newcase "angles --plan OUTDIR/plan.txt: reusing the saved plan keeps it"
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], 1080, 1920)' "$stubs" "$C/me.png"
+mkdir -p "$C/out/pack"; printf 'wide shot from the doorway\nclose-up of hands\n' >"$C/out/pack/plan.txt"
+run bash "$bin/subpowers" angles "Luis at his desk" "$C/out/pack" --ref "$C/me.png" --plan "$C/out/pack/plan.txt"
+check "exit 0" exits 0
+check "two shots painted" paints 2 codex
+check "the plan is still there" has "$C/out/pack/plan.txt" "close-up of hands"
+
+newcase "storyboard --chain: a failed shot; the next one chains from the last real shot and says so"
+printf 'a fox wakes up\na FAILME fox finds a scarf\na fox wears the scarf\n' >"$C/shots.txt"
+run STUB_CODEX_FAIL_MATCH=FAILME bash "$bin/subpowers" storyboard "$C/shots.txt" "$C/out/board" --painter chatgpt --chain
+check "exit 0" exits 0
+check "2 of 3 shots" has "$C/stderr" "2 of 3 shots painted"
+check "shot 3 was painted from shot 1" has "$C/out/board/shot-03.prompt.txt" "references: 1 .*shot-01"
+check "shot 3 is told its reference is shot 1" has "$C/out/board/shot-03.prompt.txt" "reference image is shot 1 of this same story"
+
+newcase "refs add: only missing files leaves the set as it was"
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], 800, 800)' "$stubs" "$C/face.png"
+run bash "$bin/subpowers" refs add pat "$C/face.png"
+run bash "$bin/subpowers" refs add pat --kind style "$C/nothere.png"
+check "exit 2" exits 2
+check "the person set is not turned into a style set" test ! -e "$C/home/.subpowers/refs/pat/.kind"
+
+newcase "refs --kind style: the 10 cap counts stills already in the set"
+for i in $(seq 1 11); do python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], 64, 64)' "$stubs" "$C/s$i.png"; done
+run bash "$bin/subpowers" refs add look --kind style $(for i in $(seq 1 6); do printf '%s ' "$C/s$i.png"; done)
+check "first 6 go in" exits 0
+run bash "$bin/subpowers" refs add look $(for i in $(seq 7 11); do printf '%s ' "$C/s$i.png"; done)
+check "5 more would make 11: refused" exits 2
+check "says how many it has" has "$C/stderr" "look has 6"
+
+newcase "video --refs with a style set: copies the look only"
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], 800, 800)' "$stubs" "$C/look.png"
+run bash "$bin/subpowers" refs add grade --kind style "$C/look.png"
+run bash "$bin/subpowers" video "a fox on a snowy rooftop" "$C/out/clip.mp4" --aspect 9:16 --refs grade
+check "exit 0" exits 0
+check "the clip is told to copy the look, never the subject" has "$C/out/clip.prompt.txt" "Never copy their subject"
+
 newcase "stopmotion --plan: your own frame list, no planner call"
 printf 'a boat at the left edge of a desk\nthe boat in the middle\n\nthe boat at the right edge\n' >"$C/plan.txt"
 P="$T/path-ff" run bash "$bin/subpowers" stopmotion "boat" "$C/out/boat.mp4" --plan "$C/plan.txt"
@@ -703,6 +826,246 @@ newcase "powers lists higgsfield as opt-in"
 run bash "$bin/subpowers" powers
 check "exit 0" exits 0
 check "opt-in line" has "$C/stdout" "higgsfield +installed +\\(opt-in"
+
+echo "== palette, model grids, restyle, layers, video-to-music (upgrades from Luis's saved references)"
+mkpath "$T/path-media" codex agy grok curl higgsfield ffmpeg elevenlabs
+if [[ -n "${SUBPOWERS_TEST_SIPS:-}" ]] && p="$(type -P sips)"; then ln -sf "$p" "$T/path-media/sips"; fi
+mkimg() { python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), tuple(int(x) for x in sys.argv[5].split(",")))' "$stubs" "$@"; }
+mkdesign() {  # mkdesign PATH: a white card with a red block and a blue disc (needs the Pillow the cases see)
+  env -i HOME="$T" PATH="$P" ${PYP:+"PYTHONPATH=$PYP"} python3 -c 'import sys
+from PIL import Image, ImageDraw
+im = Image.new("RGB", (160, 160), (255, 255, 255)); d = ImageDraw.Draw(im)
+d.rectangle([10, 10, 90, 90], fill=(220, 30, 30)); d.ellipse([70, 70, 150, 150], fill=(20, 40, 200)); im.save(sys.argv[1])' "$1"
+}
+
+newcase "palette: hex codes measured from stills, biggest first, saved by name with a swatch"
+mkimg "$C/a.png" 64 64 200,90,40; mkimg "$C/b.png" 64 64 20,40,160
+run bash "$bin/subpowers" palette "$C/a.png" "$C/b.png" --colors 4 --save client-a
+if pillow; then
+  check "exit 0" exits 0
+  check "prints both colours as hex" has "$C/stdout" "^#C85A28 #1428A0$"
+  check "saved by name" has "$C/home/.subpowers/palettes/client-a.txt" "^#C85A28 "
+  check "names the stills it came from" has "$C/home/.subpowers/palettes/client-a.txt" "from: .*a\.png"
+  check "a swatch to look at" magic "$C/home/.subpowers/palettes/client-a.png" 89504e
+  check "says how to paint with it" has "$C/stderr" "--palette client-a"
+  run bash "$bin/subpowers" palette list
+  check "list names it" has "$C/stdout" "^client-a +#C85A28 #1428A0"
+else
+  check "exit 3 without Pillow" exits 3
+  check "says it needs Pillow" has "$C/stderr" "needs Pillow"
+fi
+
+newcase "image --palette NAME: the exact hex list is appended, no colour words"
+mkdir -p "$C/home/.subpowers/palettes"; printf '# a palette\n#C85A28 60.0%%\n#1428A0 40.0%%\n' >"$C/home/.subpowers/palettes/client-a.txt"
+run bash "$bin/subpowers" image "a mug on a desk" "$C/out/mug.png" --painter chatgpt --palette client-a
+check "exit 0" exits 0
+check "the hex list is in the prompt" has "$C/out/mug.prompt.txt" "exact hex values only.*#C85A28 #1428A0"
+check "no colour words added" hasnt "$C/out/mug.prompt.txt" "(orange|blue|rust|navy|teal)"
+check "one paint" paints 1 codex
+
+newcase "image --palette \"#hex,#hex\": codes given inline"
+run bash "$bin/subpowers" image "a mug" "$C/out/mug.png" --painter chatgpt --palette "#112233,#aabbcc"
+check "exit 0" exits 0
+check "both codes, upper case" has "$C/out/mug.prompt.txt" "#112233 #AABBCC"
+
+newcase "image --palette: an unknown palette refuses before painting"
+run bash "$bin/subpowers" image "a mug" "$C/out/mug.png" --painter chatgpt --palette nobody
+check "exit 3" exits 3
+check "says how to make one" has "$C/stderr" "subpowers palette IMG"
+check "nothing painted" paints 0
+
+newcase "image --models: council plus one labeled tile per Higgsfield model"
+run bash "$bin/subpowers" image "a mug" "$C/out/m.png" --painter council --with-higgsfield --models soul_2,nano_banana_3
+check "exit 0" exits 0
+check "says which models and that it spends credits" has "$C/stderr" "2 Higgsfield model\\(s\\): soul_2,nano_banana_3 \\(plan credits"
+check "two Higgsfield paints" paints 2 higgsfield
+check "the subscription painters paint too" paints 1 codex
+check "soul_2 is Higgsfield's text2image_soul_v2" called '"generate", "create"' '"text2image_soul_v2"'
+check "nano_banana_3 asked by name" called '"generate", "create", "nano_banana_3"' 'nano_banana_3'
+check "each model has its own file" test -f "$C/out/m-hf-soul_2.png" -a -f "$C/out/m-hf-nano_banana_3.png"
+if pillow; then check "a labeled grid of them all" printed "$C/out/m-all.jpg"; fi
+
+newcase "image --painter higgsfield --models: a grid of Higgsfield models only"
+run bash "$bin/subpowers" image "a mug" "$C/out/m.png" --painter higgsfield --models nano_banana_3,gpt_image_2_6
+check "exit 0" exits 0
+check "two Higgsfield paints" paints 2 higgsfield
+check "no subscription paint" paints 0 codex
+
+newcase "image: --model and --models together refuses"
+run bash "$bin/subpowers" image "a mug" "$C/out/m.png" --painter council --models soul_2 --model nano_banana_3
+check "exit 2" exits 2
+check "says pick one" has "$C/stderr" "pick one"
+check "nothing painted" paints 0
+
+newcase "voice music --from-video: a bed scored to the cut, written beside it"
+printf 'not really a video' >"$C/out/cut.mp4"
+P="$T/path-media" run bash "$bin/subpowers" voice music --from-video "$C/out/cut.mp4" --prompt "tense build" --tags "cinematic,drums"
+check "exit 0" exits 0
+check "prints the bed beside the cut" printed "$C/out/cut.music.mp3"
+check "the bed exists" test -s "$C/out/cut.music.mp3"
+check "ElevenLabs video-to-music was called" called '"elevenlabs"' '"video_to_music"'
+check "the cut was sent" called '"video_to_music"' "\"--videos\", \"$C/out/cut.mp4\""
+check "each tag passed" called '"video_to_music"' '"--tags", "drums"'
+check "says it is the paid tool" has "$C/stderr" "paid, your plan credits"
+check "receipt names the cut" has "$C/out/cut.music.prompt.txt" "cut: $C/out/cut.mp4"
+check "indexed in the library" has "$C/home/.subpowers/library.jsonl" "cut.music.mp3"
+
+newcase "voice music --from-video: a missing cut refuses before any call"
+P="$T/path-media" run bash "$bin/subpowers" voice music --from-video "$C/out/none.mp4"
+check "exit 2" exits 2
+check "says not found" has "$C/stderr" "cut not found"
+check "ElevenLabs never called" hasnt "$C/stub.log" '"video_to_music"'
+
+newcase "restyle: stills at 5 fps, each painted from its own frame, rebuilt under the original sound"
+printf 'source video' >"$C/clip.mp4"
+P="$T/path-media" run STUB_FFMPEG_FRAMES=4 bash "$bin/subpowers" restyle "$C/clip.mp4" "$C/out/r.mp4" --fps 5 --prompt "pencil scribble on paper" --painter chatgpt
+check "exit 0" exits 0
+check "prints the clip" printed "$C/out/r.mp4"
+check "the clip exists" has "$C/out/r.mp4" "ftyp"
+check "four stills, four paints" paints 4 codex
+check "stills pulled at 5 fps" called '"ffmpeg"' 'fps=5,scale='
+check "still 3 painted from its own frame" has "$C/out/r.frames/frame-0003.prompt.txt" "references: 1 .*src-0003"
+check "the look is in every frame's prompt" has "$C/out/r.frames/frame-0002.prompt.txt" "pencil scribble on paper"
+check "rebuilt at 5 fps from an image sequence" called '"-framerate", "5"' '"-movflags"'
+check "under the source's own sound" called '"-framerate", "5"' '"1:a:0?"'
+check "receipt: 4 stills, 4 painted" has "$C/out/r.prompt.txt" "stills: 4 at 5 fps, 4 painted, 0 held"
+
+newcase "restyle --steady: every later frame also matches restyled frame 1"
+printf 'source video' >"$C/clip.mp4"
+P="$T/path-media" run STUB_FFMPEG_FRAMES=3 bash "$bin/subpowers" restyle "$C/clip.mp4" "$C/out/r.mp4" --prompt "clay" --painter chatgpt --steady
+check "exit 0" exits 0
+check "frame 3: own frame, then restyled frame 1" has "$C/out/r.frames/frame-0003.prompt.txt" "references: 2 .*src-0003.*frame-0001"
+check "frame 1 has only its own frame" has "$C/out/r.frames/frame-0001.prompt.txt" "references: 1 "
+
+newcase "restyle: a still that does not paint holds the one before, so the sound stays in sync"
+printf 'source video' >"$C/clip.mp4"
+P="$T/path-media" run STUB_FFMPEG_FRAMES=4 STUB_CODEX_FAIL_MATCH="Frame 3 of 4" bash "$bin/subpowers" restyle "$C/clip.mp4" "$C/out/r.mp4" --prompt "ink" --painter chatgpt
+check "exit 0" exits 0
+check "says one held" has "$C/stderr" "1 of 4 stills did not paint"
+check "receipt: 3 painted, 1 held" has "$C/out/r.prompt.txt" "4 at 5 fps, 3 painted, 1 held"
+check "the clip still has 4 frames (frame 2 twice)" test "$(ls "$C/out/r.frames/seq" | wc -l | tr -d ' ')" = 4
+
+newcase "restyle rerun: a frame that fails now never reuses the last run's frame"
+printf 'source video' >"$C/clip.mp4"
+P="$T/path-media" run STUB_FFMPEG_FRAMES=3 bash "$bin/subpowers" restyle "$C/clip.mp4" "$C/out/r.mp4" --prompt "ink" --painter chatgpt
+P="$T/path-media" run STUB_FFMPEG_FRAMES=3 STUB_CODEX_FAIL_MATCH="Frame 2 of 3" bash "$bin/subpowers" restyle "$C/clip.mp4" "$C/out/r.mp4" --prompt "clay" --painter chatgpt
+check "exit 0" exits 0
+check "receipt: 2 painted, 1 held" has "$C/out/r.prompt.txt" "3 at 5 fps, 2 painted, 1 held"
+check "the old frame 2 was set aside, not reused" test -n "$(ls "$C/out/r.frames/.previous" 2>/dev/null | grep '^frame-0002-')"
+check "no frame 2 from the old run in place" test ! -e "$C/out/r.frames/frame-0002.png"
+
+newcase "restyle: more stills than --max-frames refuses before painting"
+printf 'source video' >"$C/clip.mp4"
+P="$T/path-media" run STUB_FFMPEG_FRAMES=10 bash "$bin/subpowers" restyle "$C/clip.mp4" "$C/out/r.mp4" --prompt "ink" --max-frames 5
+check "exit 2" exits 2
+check "says how to trim" has "$C/stderr" "more than 5 stills"
+check "nothing painted" paints 0
+
+newcase "restyle: needs a look"
+printf 'source video' >"$C/clip.mp4"
+P="$T/path-media" run bash "$bin/subpowers" restyle "$C/clip.mp4" "$C/out/r.mp4"
+check "exit 2" exits 2
+check "asks for --prompt" has "$C/stderr" "needs --prompt"
+
+newcase "restyle: never trims (a trim is a cut; cuts go through the editing door)"
+printf 'source video' >"$C/clip.mp4"
+P="$T/path-media" run bash "$bin/subpowers" restyle "$C/clip.mp4" "$C/out/r.mp4" --prompt "ink" --start 2
+check "exit 2" exits 2
+check "says why" has "$C/stderr" "never trims"
+check "ffmpeg never ran" hasnt "$C/stub.log" '"ffmpeg"'
+
+newcase "layers --local: one transparent layer per ink, split by colour, no painting"
+if pillow; then
+  mkdesign "$C/design.png"
+  run bash "$bin/subpowers" layers "$C/design.png" "$C/out/lay" --inks 3 --local
+  check "exit 0" exits 0
+  check "prints the layer sheet" printed "$C/out/lay/layers.jpg"
+  check "three ink layers" test "$(ls "$C/out/lay"/ink-0[1-3].png 2>/dev/null | wc -l | tr -d ' ')" = 3
+  check "the layers are transparent PNGs" env -i HOME="$T" PATH="$P" python3 -c 'import sys
+from PIL import Image
+for f in sys.argv[1:]:
+    im = Image.open(f); assert im.mode == "RGBA" and im.getextrema()[3][0] == 0, f' "$C/out/lay/ink-01.png" "$C/out/lay/ink-02.png" "$C/out/lay/ink-03.png"
+  check "stacked again matches the design" env -i HOME="$T" PATH="$P" python3 -c 'import sys
+from PIL import Image
+a = Image.open(sys.argv[1]).convert("RGB"); b = Image.open(sys.argv[2]).convert("RGB")
+assert a.getpixel((40, 40)) == b.getpixel((40, 40)) and a.getpixel((130, 130)) == b.getpixel((130, 130))' "$C/design.png" "$C/out/lay/stack.png"
+  check "receipt names the inks" has "$C/out/lay/layers.prompt.txt" "inks \\(bottom to top, biggest first\\): #FFFFFF"
+  check "nothing painted" paints 0
+  env -i HOME="$T" PATH="$P" python3 -c 'import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGBA"); px = im.load()
+for y in range(im.height):
+    for x in range(im.width // 2):
+        r, g, b, a = px[x, y]; px[x, y] = (r, g, b, 0)
+im.save(sys.argv[2])' "$C/design.png" "$C/clear.png"
+  run bash "$bin/subpowers" layers "$C/clear.png" "$C/out/clear" --inks 3 --local
+  check "transparent source: exit 0" exits 0
+  check "a clear pixel stays clear in every layer" env -i HOME="$T" PATH="$P" python3 -c 'import sys
+from PIL import Image
+for f in sys.argv[1:]:
+    assert Image.open(f).convert("RGBA").getpixel((5, 5))[3] == 0, f' "$C"/out/clear/ink-0*.png
+  env -i HOME="$T" PATH="$P" python3 -c 'import sys
+from PIL import Image, ImageDraw
+im = Image.new("RGBA", (180, 180), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
+d.rectangle([10, 10, 60, 60], fill=(120, 20, 20, 255)); d.rectangle([70, 70, 120, 120], fill=(20, 40, 120, 255))
+d.rectangle([130, 130, 170, 170], fill=(20, 100, 40, 255)); im.save(sys.argv[1])' "$C/inks.png"
+  run bash "$bin/subpowers" layers "$C/inks.png" "$C/out/inks" --inks 3 --local
+  check "clear ground is not an ink: exit 0" exits 0
+  check "the three inks are the three real colours, no white" has "$C/out/inks/layers.prompt.txt" "inks \\(bottom to top, biggest first\\): #781414 #142878 #146428"
+  check "each real colour has its own layer" env -i HOME="$T" PATH="$P" python3 -c 'import sys
+from PIL import Image
+hits = [sum(1 for (x, y) in ((35, 35), (95, 95), (150, 150)) if Image.open(f).convert("RGBA").getpixel((x, y))[3]) for f in sys.argv[1:]]
+assert sorted(hits) == [1, 1, 1], hits' "$C"/out/inks/ink-0*.png
+else
+  printf 'x' >"$C/design.png"
+  run bash "$bin/subpowers" layers "$C/design.png" "$C/out/lay" --local
+  check "exit 3 without Pillow" exits 3
+fi
+
+newcase "layers: one paint per ink, each on a flat key ground, keyed out"
+if pillow; then
+  mkdesign "$C/design.png"
+  run bash "$bin/subpowers" layers "$C/design.png" "$C/out/lay" --inks 3 --painter chatgpt
+  check "exit 0" exits 0
+  check "one paint per ink" paints 3 codex
+  check "ink 2 painted from the design" has "$C/out/lay/ink-02.painted.prompt.txt" "references: 1 .*design\\."
+  check "ink 2 is told its own hex and a flat ground" has "$C/out/lay/ink-02.painted.prompt.txt" "ink layer 2 of 3.*printed in ink #[0-9A-F]{6}.*flat solid #[0-9A-F]{6} ground"
+  check "three keyed layers" test "$(ls "$C/out/lay"/ink-0[1-3].png 2>/dev/null | wc -l | tr -d ' ')" = 3
+  check "receipt says painted and keyed" has "$C/out/lay/layers.prompt.txt" "one paint per ink on chatgpt"
+fi
+
+newcase "layers --into: every ink mounted as its own HyperFrames layer"
+if pillow; then
+  mkdesign "$C/design.png"; mkdir -p "$C/proj"
+  printf '<!doctype html><html><body><div id="root" data-duration="5" data-width="1080" data-height="1920"></div></body></html>\n' >"$C/proj/index.html"
+  run SUBPOWERS_HYPERFRAMES="$stubs/hyperframes" bash "$bin/subpowers" layers "$C/design.png" "$C/out/lay" --inks 2 --local --into "$C/proj"
+  check "exit 0" exits 0
+  check "two layers in the project" test "$(ls "$C/proj/compositions" 2>/dev/null | grep -c '^gen-ink')" = 2
+  check "linted around each mount" called '"hyperframes"' '"lint"'
+fi
+
+newcase "layers --into --place full: bottom ink first in the page, so the stack matches stack.png"
+if pillow; then
+  mkdesign "$C/design.png"; mkdir -p "$C/proj"
+  printf '<!doctype html><html><body><div id="root" data-duration="5" data-width="1080" data-height="1920"></div></body></html>\n' >"$C/proj/index.html"
+  run SUBPOWERS_HYPERFRAMES="$stubs/hyperframes" bash "$bin/subpowers" layers "$C/design.png" "$C/out/lay" --inks 3 --local --into "$C/proj" --place full
+  check "exit 0" exits 0
+  check "ink 1, 2, 3 in page order" env -i HOME="$T" PATH="$P" python3 -c 'import re,sys
+ids = re.findall(r"gen-ink-(\d+)", open(sys.argv[1]).read())
+seen = [i for n, i in enumerate(ids) if i not in ids[:n]]
+sys.exit(0 if seen == ["1", "2", "3"] else 1)' "$C/proj/index.html"
+fi
+
+newcase "layers key ground: never one of the inks, even when the inks use every plain ground"
+check "six plain inks get a seventh colour far from all of them" env -i HOME="$T" PATH="$P" python3 -c 'import subprocess,sys
+inks = ["#FFFFFF", "#000000", "#00FF00", "#FF00FF", "#00FFFF", "#0000FF"]
+k = subprocess.run([sys.argv[1], "layer-keycolor", *inks], capture_output=True, text=True).stdout.strip()
+rgb = lambda h: tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
+gap = min(sum((a - b) ** 2 for a, b in zip(rgb(k), rgb(h))) ** 0.5 for h in inks)
+sys.exit(0 if k not in inks and gap >= 110 else 1)' "$bin/palette"
+check "plain designs still get a plain ground" env -i HOME="$T" PATH="$P" python3 -c 'import subprocess,sys
+k = subprocess.run([sys.argv[1], "layer-keycolor", "#781414", "#142878"], capture_output=True, text=True).stdout.strip()
+sys.exit(0 if k in ("#FFFFFF", "#00FF00", "#00FFFF") else 1)' "$bin/palette"
 
 echo
 echo "$pass passed, $fail failed"

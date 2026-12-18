@@ -3,6 +3,10 @@
 #
 # Usage:
 #   subpowers image "<prompt>" out.png [--painter P|council] [--with-higgsfield] [--size WxH] [--ref IMG]... [--refs NAME] [--from-url URL] [--context-file FILE] [--soul-id ID] [--cinematic]
+#             [--palette NAME|"#hex,#hex"]  appends the exact hex codes (no colour words) to the prompt
+#             [--models soul_2,nano_banana_3,seedream_5]  with council: one labeled tile per Higgsfield model too
+#   subpowers palette IMG... [--colors 6] [--save NAME]  |  palette list | show NAME
+#                                                       k-means hex list measured from reference stills (a client's posted frames)
 #   subpowers avatar|sheet NAME|--from IMG out.png [--painter P|council] [--style photoreal|3d-toon]
 #                                                       dark neutral gray (#3A3A3C) character turnaround sheet
 #   subpowers soul list | get NAME_OR_UUID | create NAME IMG1..IMG5 [--cinematic] [--wait]
@@ -10,11 +14,20 @@
 #   subpowers intone out.mp4 --character IMG --location IMG (--audio VOICE.wav | --speak "TEXT" [--voice NAME]) [--prompt "..."] [--aspect 9:16]
 #                                                       Higgsfield Intone: character + real room + voice (2-30s) -> 1080p talking video
 #   subpowers voice status|voices|speak|sfx|music ...   opt-in paid tool (ElevenLabs CLI): speech, sound effects, music beds
+#   subpowers voice music --from-video CUT.mp4 [bed.mp3] [--prompt "..."] [--tags a,b]
+#                                                       a music bed scored to a finished cut, written beside it (ElevenLabs video-to-music)
 #   subpowers context status|<URL|@handle> [--source auto|public|tokscript|poppy] [--json]
 #                                                       extract X/YouTube/IG/TikTok/webpage context & ref images (public + opt-in TokScript/Poppy)
 #   subpowers carousel slides.txt|--topic T OUTDIR [--style-ref IMG|--style-url URL|--creator @h] [--test-cover]
 #                                                       style-referenced, cover-anchored Instagram/LinkedIn carousel deck
-#   subpowers storyboard shots.txt OUTDIR [--refs NAME] [--painter P] [--size WxH] [--style "..."]
+#   subpowers storyboard shots.txt OUTDIR [--refs NAME] [--painter P] [--size WxH] [--style "..."] [--chain]
+#   subpowers angles "<subject>" OUTDIR (--ref IMG|--refs NAME) [--shots 12] [--plan angles.txt] [--anchor] [--painter P] [--size WxH]
+#                                                       one photo -> a B-roll pack of camera angles, each shot painted from the one before
+#   subpowers restyle VIDEO out.mp4 --prompt "..." [--fps 5] [--max-frames 60] [--steady] [--painter P] [--refs NAME] [--palette NAME] [--resume]
+#                                                       video to stills, each repainted from its own frame, back to video with the original sound
+#                                                       (give it a clip already cut to length; it never trims, so it stays clear of the cut lock)
+#   subpowers layers IMG OUTDIR [--inks 3] [--painter P] [--local] [--into PROJECT]
+#                                                       split a finished design into one transparent layer per ink, so each can move on its own
 #   subpowers refs add NAME IMG...  |  refs list [NAME]  |  refs path NAME
 #   subpowers slideshow OUT.webp IMG... [--width 880]    looping slider of your picks (plays in any README)
 #   subpowers stopmotion "<concept>" out.mp4 [--frames 8] [--fps 6] [--chain] [--plan frames.txt] [--refs NAME] [--audio bed.m4a] [--resume]
@@ -293,11 +306,60 @@ into_end() {  # into_end <media file> <kind> <prompt>
 # image or a video, it literally feels organic"): a frame of the client's own footage with the people taken out
 # (bin/set-plate) becomes one more reference, and the prompt is told to paint on that set. The people are removed
 # because painters borrow faces from every reference; to put a real person in the shot, add their own --refs.
+STYLE_SET_TEXT="Copy only the look of the style references: palette, light, grain, medium, texture and framing habits. Never copy their subject, people, faces, logos or text; the subject is the one this prompt names."
+# --palette NAME: the hex list measured by `subpowers palette`, never colour words (they mean a different
+# colour to every model; a hex code does not).
+PALETTE_TEXT="Palette, exact hex values only, use these and no others:"
+# --models: Higgsfield job ids, with the short names people say.
+hf_model_id() {
+  case "$1" in
+    soul|soul2|soul_2|soul-2|soul_v2) echo text2image_soul_v2 ;;
+    seedream|seedream5|seedream_5|seedream-5) echo seedream_5_5 ;;
+    nano_banana|nanobanana|nano-banana) echo nano_banana_3 ;;
+    gpt_image|gpt-image|gpt_image_2) echo gpt_image_2_6 ;;
+    *) echo "$1" ;;
+  esac
+}
+ref_is_style() { [[ "$(cat "$HOME_DIR/refs/$1/.kind" 2>/dev/null)" == style ]]; }
+# set_aside BASE (path without extension): move any BASE.png/.jpg/.jpeg/.webp from an earlier run
+# into .previous/ next to it, so only this run's paint can count as the shot. Never deletes.
+set_aside() {
+  local base="$1" e d; d="$(dirname "$base")/.previous"
+  for e in png jpg jpeg webp; do
+    [[ -f "$base.$e" ]] && { mkdir -p "$d"; mv "$base.$e" "$d/$(basename "$base")-$(date +%Y%m%d%H%M%S)-$$.$e"; }
+  done
+  return 0
+}
+# shot_at BASE: the delivered file for BASE, whatever image extension the painter used.
+shot_at() { local e; for e in png jpg jpeg webp; do [[ -f "$1.$e" ]] && { echo "$1.$e"; return 0; }; done; return 1; }
 MATCH_SET_TEXT="Shot on the same set as the reference plate (the set photo with the people blurred out): same lighting direction, colour temperature and contrast, same colour palette, lens, depth of field and grain, so it looks filmed in that room by that camera. Ignore the blurred patch in the plate; never copy it and never invent a person from it."
 set_plate() {
   local dir="$HOME_DIR/plates"; mkdir -p "$dir"
   local out="$dir/plate-$(date +%Y%m%d-%H%M%S)-$$-$RANDOM.png"
   "$here/set-plate" "$1" "$out" | tail -n 1
+}
+
+# The stills-to-clip encoder (stopmotion, restyle): an mp4 (H.264, yuv420p, faststart) from an image
+# sequence (numbered links in one folder, one extension), never a concat list: a stills-to-clip encode
+# is not a cut, and it stays clear of any cut guard on the machine.
+#   encode_clip OUT FPS WxH LOOPS WORKDIR FRAME...   sound: enc_ain=(ffmpeg input args), enc_map=(map args)
+enc_ain=(); enc_map=()
+encode_clip() {
+  local out="$1" fps="$2" wh="$3" loops="$4" work="$5"; shift 5
+  local w="${wh%x*}" h="${wh#*x}" seq="$work/seq" ext="${1##*.}" i=0 l f dst vf
+  w=$((w / 2 * 2)); h=$((h / 2 * 2))
+  rm -rf "$seq"; mkdir -p "$seq"
+  for ((l = 0; l < loops; l++)); do
+    for f in "$@"; do
+      i=$((i+1)); dst="$seq/$(printf '%04d' "$i").$ext"
+      if [[ "${f##*.}" == "$ext" ]]; then ln -s "$f" "$dst"
+      else python3 "$here/imgops" convert "$f" "$dst" 2>/dev/null || i=$((i-1)); fi
+    done
+  done
+  vf="scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=white,setsar=1,format=yuv420p"
+  ffmpeg -y -loglevel error -framerate "$fps" -i "$seq/%04d.$ext" ${enc_ain[@]+"${enc_ain[@]}"} -vf "$vf" \
+    -c:v libx264 -crf 18 -preset medium -pix_fmt yuv420p -r "$fps" ${enc_map[@]+"${enc_map[@]}"} \
+    -movflags +faststart "$out" </dev/null 2>"$work/ffmpeg.log" && [[ -s "$out" ]]
 }
 
 cmd="${1:-help}"; [[ $# -gt 0 ]] && shift
@@ -306,7 +368,7 @@ case "$cmd" in
     [[ $# -ge 1 ]] || usage
     prompt="$1"; shift; out=""
     if [[ $# -gt 0 && "$1" != --* ]]; then out="$1"; shift; fi
-    painter="$(norm_painter "${SUBPOWERS_PAINTER:-auto}")"; painter_explicit=""; with_hf=""; has_soul=""; args=(); hf_args=(); has_size=""; context_source=auto; from_urls=(); no_url_images=""; ctx_files=()
+    painter="$(norm_painter "${SUBPOWERS_PAINTER:-auto}")"; painter_explicit=""; with_hf=""; hf_models=""; has_soul=""; args=(); hf_args=(); has_size=""; context_source=auto; from_urls=(); no_url_images=""; ctx_files=()
     while [[ $# -gt 0 ]]; do
       if into_opt "$@"; then shift "$INTO_EAT"; continue; fi
       case "$1" in
@@ -317,6 +379,13 @@ case "$cmd" in
         --cinematic) hf_args+=(--cinematic); shift ;;
         --size) [[ $# -ge 2 ]] || usage; has_size=1; args+=("$1" "$2"); shift 2 ;;
         --from-url) [[ $# -ge 2 ]] || usage; from_urls+=("$2"); shift 2 ;;
+        --palette)
+          [[ $# -ge 2 ]] || usage
+          pal="$(python3 "$here/palette" hex "$2")" || exit $?
+          prompt="$prompt
+
+$PALETTE_TEXT $pal"; shift 2 ;;
+        --models) [[ $# -ge 2 ]] || usage; hf_models="$2"; shift 2 ;;
         --source) [[ $# -ge 2 ]] || usage; context_source="$2"; shift 2 ;;
         --no-url-images) no_url_images=1; shift ;;
         --context-file) [[ $# -ge 2 ]] || usage; ctx_files+=("$2"); shift 2 ;;
@@ -324,6 +393,9 @@ case "$cmd" in
           [[ $# -ge 2 ]] || usage
           rf="$(ref_files "$2")" || exit 3
           while IFS= read -r f; do [[ -n "$f" ]] && args+=(--ref "$(small_ref "$f")"); done <<< "$rf"
+          if ref_is_style "$2"; then prompt="$prompt
+
+$STYLE_SET_TEXT"; fi
           shift 2 ;;
         --ref)
           [[ $# -ge 2 ]] || usage
@@ -358,6 +430,17 @@ for p in json.loads(sys.argv[1]).get("ref_images") or []: print(p)' "$cjson")
 
 Reference context: $ctxt"
     done
+    # --models: the same prompt on several Higgsfield models, one labeled tile each (with council: next to
+    # every subscription painter). Each model is priced and capped by higgsfield-image before it paints.
+    hf_only_grid=""
+    if [[ -n "$hf_models" ]]; then
+      for a in ${hf_args[@]+"${hf_args[@]}"}; do [[ "$a" == --model ]] && { say "--model paints one model and --models a grid of them; pick one"; exit 2; }; done
+      [[ -z "$into" ]] || { say "--into mounts one image; --models paints a grid"; exit 2; }
+      if [[ -z "$painter_explicit" || "$painter" == higgsfield ]]; then painter=all; painter_explicit=1; hf_only_grid=1
+      elif [[ "$painter" != all ]]; then say "--models makes a grid: use it with --painter council (or --painter higgsfield for Higgsfield models only)"; exit 2; fi
+      with_hf=1
+      for m in ${hf_models//,/ }; do [[ "$m" =~ ^[A-Za-z0-9_.-]+$ ]] || { say "--models: '$m' is not a model id (letters, numbers, _ . -)"; exit 2; }; done
+    fi
     # Only Higgsfield accepts --soul-id / --style-id / --model: auto-route when painter was not pinned,
     # or refuse cleanly if a non-Higgsfield painter (or council without Higgsfield) was requested.
     if [[ ${#hf_args[@]} -gt 0 ]]; then
@@ -393,28 +476,43 @@ Reference context: $ctxt"
         stem="${out%.*}"; ext="${out##*.}"; pids=(); labels=()
         export SUBPOWERS_BATCH="${SUBPOWERS_BATCH:-$(date +%Y%m%d-%H%M%S)-$$}"
         council_list=""
-        if [[ -n "${SUBPOWERS_COUNCIL_PAINTERS:-}" ]]; then
+        if [[ -n "$hf_only_grid" ]]; then
+          :
+        elif [[ -n "${SUBPOWERS_COUNCIL_PAINTERS:-}" ]]; then
           for cp in ${SUBPOWERS_COUNCIL_PAINTERS//,/ }; do
             cp="$(norm_painter "$cp")"
             has "$cp" && council_list="$council_list $cp"
           done
         else
           council_list="$(connected)"
-          if [[ -n "$with_hf" ]] && has higgsfield; then council_list="$council_list higgsfield"; fi
+          if [[ -n "$with_hf" && -z "$hf_models" ]] && has higgsfield; then council_list="$council_list higgsfield"; fi
         fi
+        files=()
         for p in $council_list; do
           if [[ "$p" == higgsfield ]]; then
             ( paint "$p" "$prompt" "${stem}-${p}.${ext}" ${args[@]+"${args[@]}"} ${hf_args[@]+"${hf_args[@]}"} ) &
           else
             ( paint "$p" "$prompt" "${stem}-${p}.${ext}" ${args[@]+"${args[@]}"} ) &
           fi
-          pids+=($!); labels+=("$p")
+          pids+=($!); labels+=("$p"); files+=("${stem}-${p}.${ext}")
         done
+        if [[ -n "$hf_models" ]]; then
+          if has higgsfield; then
+            nm=0; for m in ${hf_models//,/ }; do nm=$((nm+1)); done
+            say "painting on $nm Higgsfield model(s): $hf_models (plan credits; each priced and capped first)"
+            for m in ${hf_models//,/ }; do
+              ( paint higgsfield "$prompt" "${stem}-hf-${m}.${ext}" ${args[@]+"${args[@]}"} ${hf_args[@]+"${hf_args[@]}"} --model "$(hf_model_id "$m")" ) &
+              pids+=($!); labels+=("higgsfield $m"); files+=("${stem}-hf-${m}.${ext}")
+            done
+          else
+            say "Higgsfield is not connected (higgsfield auth login); the --models tiles are skipped"
+          fi
+        fi
         [[ ${#pids[@]} -gt 0 ]] || { say "no painter is connected. Run: subpowers doctor"; exit 3; }
         items=(); i=0; ok=0
         for pid in "${pids[@]}"; do
-          p="${labels[$i]}"; i=$((i+1))
-          if wait "$pid"; then ok=$((ok+1)); items+=("$p=${stem}-${p}.${ext}"); else say "$p did not finish; the others still count"; fi
+          p="${labels[$i]}"; f="${files[$i]}"; i=$((i+1))
+          if wait "$pid"; then ok=$((ok+1)); items+=("$p=$f"); else say "$p did not finish; the others still count"; fi
         done
         [[ $ok -gt 0 ]] || exit 1
         contact_sheet "${stem}-all.jpg" "${items[@]}" >/dev/null
@@ -460,9 +558,10 @@ ${style_line}, evenly spaced, no text, no labels, no watermark."
     [[ $# -ge 2 ]] || usage
     shots="$1"; outdir="$2"; shift 2
     [[ -f "$shots" ]] || { say "shot list not found: $shots (one shot description per line)"; exit 2; }
-    painter="$(norm_painter "${SUBPOWERS_PAINTER:-auto}")"; style=""; size="1536x1024"; refargs=()
+    painter="$(norm_painter "${SUBPOWERS_PAINTER:-auto}")"; style=""; size="1536x1024"; refargs=(); chain=""
     while [[ $# -gt 0 ]]; do
       case "$1" in
+        --chain) chain=1; shift ;;
         --painter) [[ $# -ge 2 ]] || usage; painter="$(norm_painter "$2")"; shift 2 ;;
         --style) [[ $# -ge 2 ]] || usage; style="$2"; shift 2 ;;
         --size) [[ $# -ge 2 ]] || usage; size="$2"; shift 2 ;;
@@ -472,11 +571,22 @@ ${style_line}, evenly spaced, no text, no labels, no watermark."
       esac
     done
     if [[ "$painter" == all ]]; then say "storyboard uses one painter per board; pick one or leave auto"; exit 2; fi
-    mkdir -p "$outdir"; n=0; pids=(); files=()
+    if [[ -n "$chain" && "$painter" == auto ]]; then   # a chain stays on one painter, or the look jumps mid-board
+      painter="$(connected)"; painter="${painter%% *}"
+      [[ -n "$painter" ]] || { say "no painter is connected. Run: subpowers doctor"; exit 3; }
+    fi
+    mkdir -p "$outdir"; n=0; pids=(); files=(); prevshot=""; prevn=""
     max="${SUBPOWERS_PARALLEL:-3}"
     while IFS= read -r line || [[ -n "$line" ]]; do
       [[ -z "${line// /}" || "$line" == \#* ]] && continue
-      n=$((n+1)); f="$outdir/shot-$(printf '%02d' $n).png"; files+=("Shot $n=$f")
+      n=$((n+1)); f="$outdir/shot-$(printf '%02d' $n).png"; files+=("Shot $n=$f"); set_aside "${f%.png}"
+      if [[ -n "$chain" ]]; then   # each shot painted from the one before: same people, place and look across the board
+        cref=(); [[ -n "${prevshot:-}" ]] && cref=(--ref "$prevshot")
+        bash "$here/subpowers" image "Storyboard frame, shot $n.${prevshot:+ The first reference image is shot $prevn of this same story: keep its people, place, light and look.} $line. ${style}${style:+. }Cinematic still, no text, no letters." "$f" \
+          --painter "$painter" --size "$size" ${cref[@]+"${cref[@]}"} ${refargs[@]+"${refargs[@]}"} >/dev/null </dev/null || say "shot $n failed; continuing"
+        if got_shot="$(shot_at "${f%.png}")"; then prevshot="$got_shot"; prevn=$n; fi   # a failed shot never breaks the chain
+        continue
+      fi
       ( bash "$here/subpowers" image "Storyboard frame, shot $n. $line. ${style}${style:+. }Cinematic still, no text, no letters." "$f" \
           --painter "$painter" --size "$size" ${refargs[@]+"${refargs[@]}"} >/dev/null ) &
       pids+=($!)
@@ -486,12 +596,118 @@ ${style_line}, evenly spaced, no text, no labels, no watermark."
     [[ $n -gt 0 ]] || { say "the shot list is empty"; exit 2; }
     have=()
     for it in "${files[@]}"; do
-      f="${it#*=}"; [[ -f "$f" ]] || f="${f%.png}.jpg"   # delivered as jpg where nothing can convert it
-      [[ -f "$f" ]] && have+=("${it%%=*}=$f")
+      b="${it#*=}"; f="$(shot_at "${b%.png}")" || continue   # any extension the painter delivered
+      have+=("${it%%=*}=$f")
     done
     say "${#have[@]} of $n shots painted"
     contact_sheet "$outdir/storyboard.jpg" ${have[@]+"${have[@]}"} >/dev/null
     if [[ -f "$outdir/storyboard.jpg" ]]; then echo "$outdir/storyboard.jpg"; else echo "$outdir"; fi
+    ;;
+  angles|chain)
+    # One photo in, a pack of camera angles out (ohneis652's chain reference loop, Luis 2026-12-18):
+    # a subscription writes N prompts that only change the camera (angle, distance, height, lens),
+    # shot 1 is painted from your photo, and every later shot is painted from the shot before it plus
+    # your photo, so face, outfit, place and light hold across the pack. For B-roll packs in reels.
+    [[ $# -ge 2 ]] || usage
+    subject="$1"; outdir="$2"; shift 2
+    painter="$(norm_painter "${SUBPOWERS_PAINTER:-auto}")"; shots=12; style=""; size="1024x1536"; plan=""; anchor=""; refargs=()
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --shots) [[ $# -ge 2 ]] || usage; shots="$2"; shift 2 ;;
+        --painter) [[ $# -ge 2 ]] || usage; painter="$(norm_painter "$2")"; shift 2 ;;
+        --style) [[ $# -ge 2 ]] || usage; style="$2"; shift 2 ;;
+        --size) [[ $# -ge 2 ]] || usage; size="$2"; shift 2 ;;
+        --refs|--ref) [[ $# -ge 2 ]] || usage; refargs+=("$1" "$2"); shift 2 ;;
+        --plan) [[ $# -ge 2 ]] || usage; plan="$2"; shift 2 ;;
+        --anchor) anchor=1; shift ;;
+        *) say "unknown angles option: $1"; exit 2 ;;
+      esac
+    done
+    [[ ${#refargs[@]} -gt 0 ]] || { say "angles starts from a photo: add --ref IMG or --refs NAME (subpowers refs list)"; exit 2; }
+    [[ "$shots" =~ ^[0-9]+$ && $shots -ge 2 && $shots -le 24 ]] || { say "--shots is 2 to 24"; exit 2; }
+    [[ "$size" =~ ^[0-9]+x[0-9]+$ ]] || { say "--size must look like 1024x1536"; exit 2; }
+    [[ -z "$plan" || -f "$plan" ]] || { say "plan not found: $plan (one camera angle per line)"; exit 2; }
+    if [[ "$painter" == all ]]; then say "angles uses one painter per pack (a second painter redraws the person); pick one or leave auto"; exit 2; fi
+    if [[ "$painter" == auto ]]; then
+      painter="$(connected)"; painter="${painter%% *}"
+      [[ -n "$painter" ]] || { say "no painter is connected. Run: subpowers doctor"; exit 3; }
+    fi
+    t0=$(date +%s); mkdir -p "$outdir"; outdir="$(cd "$outdir" && pwd)"
+    planned_by=""
+    if [[ -n "$plan" ]]; then
+      # filter into a temp file first: --plan may BE $outdir/plan.txt from an earlier run
+      grep -v '^[[:space:]]*\(#.*\)\{0,1\}$' "$plan" >"$outdir/plan.txt.new" || true
+      mv "$outdir/plan.txt.new" "$outdir/plan.txt"
+      planned_by="your list ($plan)"
+    else
+      printf '{"type":"object","additionalProperties":false,"required":["shots"],"properties":{"shots":{"type":"array","minItems":%d,"maxItems":%d,"items":{"type":"string"}}}}\n' \
+        "$shots" "$shots" >"$outdir/plan-schema.json"
+      ask="Write exactly ${shots} camera setups for a B-roll pack of this subject: ${subject}
+Every shot shows the same person (or product), in the same outfit, place and light, doing the same thing. Change ONLY the camera: angle (front, three-quarter, profile, back, high, low, overhead, over the shoulder), distance (extreme close-up of hands or eyes, close-up, medium, wide, establishing), height and lens (24mm wide, 35mm, 50mm, 85mm portrait, macro). Each setup must look clearly different from the others, and together they must cut together as one scene in a vertical reel. One sentence each, starting with the shot type.
+Reply as JSON: {\"shots\": [${shots} strings, in order]}."
+      if ! json="$(bash "$here/think" "$ask" --json-schema "$outdir/plan-schema.json" 2>"$outdir/plan.log")"; then
+        say "could not plan the angles: $(tail -n 1 "$outdir/plan.log") (or write them yourself, one per line, and pass --plan FILE)"; exit 1
+      fi
+      planned_by="$(sed -n 's/^think: \([a-z]*\) answered.*/\1/p' "$outdir/plan.log" | tail -n 1)"
+      python3 -c 'import json, sys
+for f in json.loads(sys.argv[1])["shots"]: print(" ".join(str(f).split()))' "$json" >"$outdir/plan.txt"
+    fi
+    descs=(); while IFS= read -r line || [[ -n "$line" ]]; do [[ -n "${line// /}" ]] && descs+=("$line"); done <"$outdir/plan.txt"
+    n=${#descs[@]}
+    [[ $n -ge 2 ]] || { say "an angle pack needs at least 2 shots; the plan has $n"; exit 1; }
+    say "planned $n angles${planned_by:+ ($planned_by)}; painting them on $painter ($([[ -n "$anchor" ]] && echo 'all from shot 1' || echo 'each from the one before'))"
+    look="${style:-Real photograph, natural light, true skin texture, shot on a cinema camera}"
+    shot_file() { shot_at "$outdir/angle-$1"; }
+    paint_angle() {  # paint_angle K PREV_FILE|"" PREV_NUMBER
+      local k="$1" prev="$2" pk="${3:-1}" nn p
+      nn="$(printf '%02d' "$k")"; set_aside "$outdir/angle-$nn"
+      if [[ -z "$prev" ]]; then
+        p="B-roll shot 1 of $n. ${subject}. Camera: ${descs[0]}. Keep the person in the reference photo exactly: face, hair, build, skin. ${look}. No text, no letters, no captions, no watermark."
+        bash "$here/subpowers" image "$p" "$outdir/angle-$nn.png" --painter "$painter" --size "$size" ${refargs[@]+"${refargs[@]}"} >/dev/null
+      else
+        p="B-roll shot $k of $n of the same scene. The first reference image is shot $pk of this pack: keep the same person, face, outfit, place, props, light and color grade exactly. Change ONLY the camera: ${descs[$((k-1))]}. ${subject}. ${look}. No text, no letters, no captions, no watermark."
+        bash "$here/subpowers" image "$p" "$outdir/angle-$nn.png" --painter "$painter" --size "$size" --ref "$prev" ${refargs[@]+"${refargs[@]}"} >/dev/null
+      fi
+    }
+    paint_angle 1 "" || { say "shot 1 did not paint; nothing to chain from"; exit 1; }
+    first="$(shot_file 01)" || { say "shot 1 did not paint; nothing to chain from"; exit 1; }
+    if [[ -z "$anchor" ]]; then
+      prev="$first"; prevk=1
+      for ((k = 2; k <= n; k++)); do
+        paint_angle "$k" "$prev" "$prevk" || say "shot $k failed; the pack goes on without it"
+        # keep chaining from the last shot that really painted, and say which one it is
+        if nf="$(shot_file "$(printf '%02d' "$k")")"; then prev="$nf"; prevk=$k; fi
+      done
+    else
+      max="${SUBPOWERS_PARALLEL:-3}"; pids=()
+      for ((k = 2; k <= n; k++)); do
+        ( paint_angle "$k" "$first" 1 ) & pids+=($!)
+        if [[ ${#pids[@]} -ge $max ]]; then wait "${pids[0]}" || say "a shot failed; the pack goes on without it"; pids=("${pids[@]:1}"); fi
+      done
+      for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid" || say "a shot failed; the pack goes on without it"; done
+    fi
+    have=(); got=0
+    for ((k = 1; k <= n; k++)); do f="$(shot_file "$(printf '%02d' "$k")")" && { have+=("Angle $k=$f"); got=$((got+1)); }; done
+    say "$got of $n angles painted"
+    [[ $got -ge 1 ]] || exit 1
+    contact_sheet "$outdir/angles.jpg" ${have[@]+"${have[@]}"} >/dev/null
+    { echo "subpowers angles receipt"
+      echo "door: subpowers angles ($painter)"
+      echo "mode: $([[ -n "$anchor" ]] && echo 'anchored (every shot painted from shot 1)' || echo 'chained (each shot painted from the one before)')"
+      echo "shots: $got painted of $n planned"
+      echo "plan: ${planned_by:-?}"
+      echo "references: ${refargs[*]}"
+      echo "size: $size"
+      echo "look: $look"
+      echo "took: $(( $(date +%s) - t0 )) s"
+      echo
+      echo "SUBJECT (as given):"
+      echo "$subject"
+      echo
+      echo "ANGLES:"
+      i=0; for d in "${descs[@]}"; do i=$((i+1)); echo "$i. $d"; done
+    } >"$outdir/angles.prompt.txt"
+    if [[ -f "$outdir/angles.jpg" ]]; then echo "$outdir/angles.jpg"; else echo "$outdir"; fi
     ;;
   stopmotion|stop-motion)
     [[ $# -ge 1 ]] || usage
@@ -606,21 +822,8 @@ for f in json.loads(sys.argv[1])["frames"]: print(" ".join(str(f).split()))' "$j
     loops=$(( (3 * fps + ${#got[@]} - 1) / ${#got[@]} )); [[ $loops -ge 1 ]] || loops=1   # at least ~3 s of clip
     made=(); mp4ok=""
     if command -v ffmpeg >/dev/null 2>&1; then
-      # An image sequence (numbered links in one folder, one extension), never a concat list:
-      # a stills-to-clip encode is not a cut, and it stays clear of any cut guard on the machine.
-      seq="$fdir/seq"; rm -rf "$seq"; mkdir -p "$seq"; ext="${got[0]##*.}"; i=0
-      for ((l = 0; l < loops; l++)); do
-        for f in "${got[@]}"; do
-          i=$((i+1)); dst="$seq/$(printf '%04d' "$i").$ext"
-          if [[ "${f##*.}" == "$ext" ]]; then ln -s "$f" "$dst"
-          else python3 "$here/imgops" convert "$f" "$dst" 2>/dev/null || i=$((i-1)); fi
-        done
-      done
-      aargs=(); amap=(); [[ -n "$audio" ]] && { aargs=(-stream_loop -1 -i "$audio"); amap=(-map 0:v:0 -map 1:a:0 -c:a aac -b:a 160k -shortest); }
-      vf="scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=white,setsar=1,format=yuv420p"
-      if ffmpeg -y -loglevel error -framerate "$fps" -i "$seq/%04d.$ext" ${aargs[@]+"${aargs[@]}"} -vf "$vf" \
-           -c:v libx264 -crf 18 -preset medium -pix_fmt yuv420p -r "$fps" ${amap[@]+"${amap[@]}"} \
-           -movflags +faststart "$out" </dev/null 2>"$fdir/ffmpeg.log" && [[ -s "$out" ]]; then
+      enc_ain=(); enc_map=(); [[ -n "$audio" ]] && { enc_ain=(-stream_loop -1 -i "$audio"); enc_map=(-map 0:v:0 -map 1:a:0 -c:a aac -b:a 160k -shortest); }
+      if encode_clip "$out" "$fps" "${w}x${h}" "$loops" "$fdir" "${got[@]}"; then
         made+=("$out"); mp4ok=1
       else
         say "ffmpeg could not make the mp4 ($(tail -n 1 "$fdir/ffmpeg.log")); the frames and the webp still ship"
@@ -665,20 +868,242 @@ for f in json.loads(sys.argv[1])["frames"]: print(" ".join(str(f).split()))' "$j
     fi
     echo "$main"
     ;;
+  restyle|rotoscope)
+    # Video in, every frame repainted, video out (Luis's saved references, 2026-12-18): ffmpeg pulls stills at
+    # --fps (5 reads as hand-made: scribble, paper, clay), each still is painted with ITS OWN frame as the
+    # reference so poses and framing hold, and the stopmotion encoder rebuilds the clip under the original sound.
+    [[ $# -ge 1 ]] || usage
+    src="$1"; shift; out=""
+    if [[ $# -gt 0 && "$1" != --* ]]; then out="$1"; shift; fi
+    painter="$(norm_painter "${SUBPOWERS_PAINTER:-auto}")"; fps=5; rprompt=""; maxf=60
+    steady=""; resume=""; refargs=(); palargs=()
+    while [[ $# -gt 0 ]]; do
+      if into_opt "$@"; then shift "$INTO_EAT"; continue; fi
+      case "$1" in
+        --prompt|--style) [[ $# -ge 2 ]] || usage; rprompt="$2"; shift 2 ;;
+        --fps) [[ $# -ge 2 ]] || usage; fps="$2"; shift 2 ;;
+        --start) say "restyle never trims (a trim is a cut, and cuts go through the editing door): cut the clip to length first, then restyle it"; exit 2 ;;
+        --max-frames) [[ $# -ge 2 ]] || usage; maxf="$2"; shift 2 ;;
+        --painter) [[ $# -ge 2 ]] || usage; painter="$(norm_painter "$2")"; shift 2 ;;
+        --refs|--ref) [[ $# -ge 2 ]] || usage; refargs+=("$1" "$2"); shift 2 ;;
+        --palette) [[ $# -ge 2 ]] || usage; palargs+=(--palette "$2"); shift 2 ;;
+        --steady) steady=1; shift ;;
+        --resume) resume=1; shift ;;
+        *) say "unknown restyle option: $1"; exit 2 ;;
+      esac
+    done
+    into_check
+    [[ -f "$src" ]] || { say "video not found: $src"; exit 2; }
+    [[ -n "$rprompt" ]] || { say "restyle needs --prompt \"the look\" (for example: pencil scribble on paper)"; exit 2; }
+    [[ "$fps" =~ ^[0-9]+$ && $fps -ge 1 && $fps -le 12 ]] || { say "--fps is 1 to 12 (every still is one paint)"; exit 2; }
+    [[ "$maxf" =~ ^[0-9]+$ && $maxf -ge 2 && $maxf -le 240 ]] || { say "--max-frames is 2 to 240"; exit 2; }
+    command -v ffmpeg >/dev/null 2>&1 || { say "restyle needs ffmpeg (brew install ffmpeg, or apt install ffmpeg)"; exit 3; }
+    if [[ "$painter" == all ]]; then say "restyle uses one painter per clip (a second painter breaks the look); pick one or leave auto"; exit 2; fi
+    if [[ -n "$into" ]]; then
+      [[ -z "$resume" ]] || { say "--resume needs the same out path as the first run; with --into, run it again without --into, then: subpowers hf add"; exit 2; }
+      into_user_out="$out"; into_begin video mp4 "$rprompt"; out="$INTO_OUT"
+    fi
+    [[ -n "$out" ]] || usage
+    if [[ "$painter" == auto ]]; then
+      painter="$(connected)"; painter="${painter%% *}"
+      [[ -n "$painter" ]] || { say "no painter is connected. Run: subpowers doctor"; exit 3; }
+    fi
+    t0=$(date +%s)
+    stem="${out%.*}"; fdir="$stem.frames"; mkdir -p "$fdir/source"
+    fdir="$(cd "$fdir" && pwd)"; stem="$(cd "$(dirname "$stem")" && pwd)/$(basename "$stem")"; out="$stem.mp4"
+    src="$(cd "$(dirname "$src")" && pwd)/$(basename "$src")"
+    # 1. Stills: at --fps, long side at most 1024 (painters work near that), bounded by --max-frames.
+    srcs=(); while IFS= read -r f; do [[ -n "$f" ]] && srcs+=("$f"); done < <(find "$fdir/source" -maxdepth 1 -name 'src-*.png' | sort)
+    if [[ -z "$resume" || ${#srcs[@]} -eq 0 ]]; then
+      rm -f "$fdir/source"/src-*.png
+      vf="fps=${fps},scale=w='if(gte(iw,ih),min(1024,iw),-2)':h='if(gte(iw,ih),-2,min(1024,ih))'"
+      ffmpeg -y -loglevel error -i "$src" -vf "$vf" -frames:v $((maxf + 1)) "$fdir/source/src-%04d.png" \
+        </dev/null 2>"$fdir/extract.log" || { say "ffmpeg could not read stills from $src ($(tail -n 1 "$fdir/extract.log"))"; exit 1; }
+      srcs=(); while IFS= read -r f; do [[ -n "$f" ]] && srcs+=("$f"); done < <(find "$fdir/source" -maxdepth 1 -name 'src-*.png' | sort)
+    fi
+    n=${#srcs[@]}
+    [[ $n -ge 2 ]] || { say "got $n still(s) from $src; a restyle needs at least 2 (is the clip shorter than 1/$fps s?)"; exit 1; }
+    if [[ $n -gt $maxf ]]; then
+      rm -f "$fdir/source"/src-*.png
+      say "that is more than $maxf stills at $fps fps, and every still is one paint: use a shorter clip, lower --fps, or raise --max-frames"; exit 2
+    fi
+    size="$(python3 "$here/imgops" dims "${srcs[0]}")" || { say "could not read the size of ${srcs[0]}"; exit 1; }
+    say "$n stills at $fps fps; painting each from its own frame on $painter ($([[ -n "$steady" ]] && echo 'steady: every frame also matches restyled frame 1' || echo 'each frame on its own'))"
+    # 2. One paint per still, its own frame as the first reference.
+    rframe() { local e; for e in png jpg jpeg webp; do [[ -f "$fdir/frame-$1.$e" ]] && { echo "$fdir/frame-$1.$e"; return 0; }; done; return 1; }
+    paint_still() {  # paint_still K [STEADY_ANCHOR]
+      local k="$1" anchor="${2:-}" nn p
+      nn="$(printf '%04d' "$k")"
+      if [[ -n "$resume" ]] && rframe "$nn" >/dev/null; then return 0; fi
+      set_aside "$fdir/frame-$nn"  # a rerun never reuses the last run's frame when this paint fails
+      p="Frame $k of $n of a restyled video. Repaint the first reference image, one frame of the original video, as: ${rprompt}. Keep everything where it is in that frame: the people, faces, poses, hands, framing, camera angle and every object stay exactly in place; change only the medium, line and colour treatment.${anchor:+ The second reference image is restyled frame 1 of this video: match its medium, line weight, colours and texture exactly.} No text, no letters, no captions, no watermark."
+      bash "$here/subpowers" image "$p" "$fdir/frame-$nn.png" --painter "$painter" --size "$size" --ref "${srcs[$((k-1))]}" \
+        ${anchor:+--ref "$anchor"} ${refargs[@]+"${refargs[@]}"} ${palargs[@]+"${palargs[@]}"} >/dev/null </dev/null
+    }
+    max="${SUBPOWERS_PARALLEL:-3}"; pids=(); k0=1; anchor=""
+    if [[ -n "$steady" ]]; then
+      paint_still 1 || say "frame 1 did not paint; the rest go on without a steady anchor"
+      anchor="$(rframe 0001)" || anchor=""; k0=2
+    fi
+    for ((k = k0; k <= n; k++)); do
+      ( paint_still "$k" "$anchor" ) & pids+=($!)
+      if [[ ${#pids[@]} -ge $max ]]; then wait "${pids[0]}" || say "a frame failed; it will hold the frame before it"; pids=("${pids[@]:1}"); fi
+    done
+    for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid" || say "a frame failed; it will hold the frame before it"; done
+    # 3. A still that did not paint holds the painted frame before it, so the picture never drifts from the sound.
+    got=(); held=0; lead=0; last=""
+    for ((k = 1; k <= n; k++)); do
+      if f="$(rframe "$(printf '%04d' "$k")")"; then
+        for ((j = 0; j < lead; j++)); do got+=("$f"); done; lead=0; got+=("$f"); last="$f"
+      else
+        held=$((held+1)); if [[ -n "$last" ]]; then got+=("$last"); else lead=$((lead+1)); fi
+      fi
+    done
+    [[ $held -lt $n ]] || { say "no still painted; no clip"; exit 1; }
+    [[ $held -eq 0 ]] || say "$held of $n stills did not paint; each holds the frame before it so the sound stays in sync (run it again with --resume to paint only those)"
+    # 4. The clip, under the original sound (if the source has any).
+    enc_ain=(-i "$src"); enc_map=(-map 0:v:0 -map "1:a:0?" -c:a aac -b:a 160k -shortest)
+    encode_clip "$out" "$fps" "$size" 1 "$fdir" "${got[@]}" \
+      || { into_done=1; say "ffmpeg could not make the mp4 ($(tail -n 1 "$fdir/ffmpeg.log")); the frames are in $fdir"; exit 1; }
+    { echo "subpowers restyle receipt"
+      echo "door: subpowers restyle ($painter)"
+      echo "source: $src"
+      echo "stills: $n at $fps fps, $((n - held)) painted, $held held"
+      echo "mode: $([[ -n "$steady" ]] && echo 'steady (own frame + restyled frame 1)' || echo 'own frame only')"
+      echo "size: $size"
+      echo "sound: the source's own track (when it has one)"
+      echo "frames dir: $fdir (each frame has its own receipt; source stills in source/)"
+      echo "took: $(( $(date +%s) - t0 )) s"
+      echo
+      echo "PROMPT (as given):"
+      echo "$rprompt"
+    } >"$stem.prompt.txt"
+    python3 "$here/library" add "$out" >/dev/null 2>&1 || true
+    if [[ -n "$into" ]]; then into_end "$out" video "$rprompt"; exit 0; fi
+    echo "$out"
+    ;;
+  layers|inks)
+    # One finished design in, one transparent layer per ink out, so each layer can move on its own
+    # (Luis's saved references, 2026-12-18). The inks are measured from the design (k-means, as `palette`);
+    # each is painted alone on a flat key colour far from every ink, then the key is made transparent here.
+    # --local skips the painters: every pixel goes to its nearest ink (exact and free, but hidden parts stay holes).
+    [[ $# -ge 2 ]] || usage
+    design="$1"; outdir="$2"; shift 2
+    painter="$(norm_painter "${SUBPOWERS_PAINTER:-auto}")"; ninks=3; local_split=""; ink_pal=""
+    while [[ $# -gt 0 ]]; do
+      if into_opt "$@"; then shift "$INTO_EAT"; continue; fi
+      case "$1" in
+        --inks) [[ $# -ge 2 ]] || usage; ninks="$2"; shift 2 ;;
+        --painter) [[ $# -ge 2 ]] || usage; painter="$(norm_painter "$2")"; shift 2 ;;
+        --palette) [[ $# -ge 2 ]] || usage; ink_pal="$2"; shift 2 ;;
+        --local) local_split=1; shift ;;
+        *) say "unknown layers option: $1"; exit 2 ;;
+      esac
+    done
+    into_check
+    [[ -f "$design" ]] || { say "design not found: $design"; exit 2; }
+    [[ "$ninks" =~ ^[0-9]+$ && $ninks -ge 2 && $ninks -le 8 ]] || { say "--inks is 2 to 8"; exit 2; }
+    if [[ "$painter" == all ]]; then say "layers uses one painter (a second painter redraws the design); pick one or leave auto"; exit 2; fi
+    python3 -c 'import PIL' 2>/dev/null || { say "layers needs Pillow to find the inks and make the ground transparent (python3 -m pip install --user pillow)"; exit 3; }
+    t0=$(date +%s); mkdir -p "$outdir"; outdir="$(cd "$outdir" && pwd)"
+    if [[ -n "$ink_pal" ]]; then
+      inkline="$(python3 "$here/palette" hex "$ink_pal")" || exit $?
+      read -r -a inkarr <<<"$inkline"
+      key="$(python3 "$here/palette" layer-keycolor "${inkarr[@]}")" || exit 1
+    else
+      plan="$(python3 "$here/palette" layer-plan "$design" "$ninks")" || { say "could not measure the inks of $design"; exit 1; }
+      read -r -a inkarr <<<"$(sed -n 1p <<<"$plan")"; key="$(sed -n 2p <<<"$plan")"
+    fi
+    n=${#inkarr[@]}
+    [[ $n -ge 1 ]] || { say "no inks found in $design"; exit 1; }
+    size="$(python3 "$here/imgops" dims "$design")" || { say "could not read the size of $design"; exit 1; }
+    rm -f "$outdir"/ink-[0-9][0-9].png
+    if [[ -n "$local_split" ]]; then
+      mode="split by colour, no painting"
+      python3 "$here/palette" layer-split "$design" "$outdir" "${inkarr[@]}" >/dev/null || { say "could not split $design"; exit 1; }
+    else
+      if [[ "$painter" == auto ]]; then
+        painter="$(connected)"; painter="${painter%% *}"
+        [[ -n "$painter" ]] || { say "no painter is connected. Run: subpowers doctor (or pass --local to split by colour)"; exit 3; }
+      fi
+      mode="one paint per ink on $painter, each on a flat $key ground, keyed out here"
+      say "$n inks (${inkarr[*]}); painting one layer per ink on $painter on a flat $key ground"
+      paint_ink() {  # paint_ink K
+        local k="$1" nn hex p raw e
+        nn="$(printf '%02d' "$k")"; hex="${inkarr[$((k-1))]}"
+        p="Colour separation of the reference design: ink layer $k of $n. Draw only the parts of the design printed in ink $hex, in that one flat ink, at exactly the same positions, sizes, outlines and framing as in the reference, on the same canvas. Where this ink is hidden behind another ink, complete its shape naturally so the layer can move on its own. Everything else is a flat solid $key ground: no other inks, no texture, no gradient, no shadow, no paper. No text that is not in the reference."
+        bash "$here/subpowers" image "$p" "$outdir/ink-$nn.painted.png" --painter "$painter" --size "$size" --ref "$design" >/dev/null </dev/null || return 1
+        raw=""; for e in png jpg jpeg webp; do [[ -f "$outdir/ink-$nn.painted.$e" ]] && { raw="$outdir/ink-$nn.painted.$e"; break; }; done
+        [[ -n "$raw" ]] || return 1
+        python3 "$here/palette" layer-key "$raw" "$key" "$outdir/ink-$nn.png" >/dev/null
+      }
+      max="${SUBPOWERS_PARALLEL:-3}"; pids=()
+      for ((k = 1; k <= n; k++)); do
+        ( paint_ink "$k" ) & pids+=($!)
+        if [[ ${#pids[@]} -ge $max ]]; then wait "${pids[0]}" || say "an ink failed; the others still count"; pids=("${pids[@]:1}"); fi
+      done
+      for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid" || say "an ink failed; the others still count"; done
+    fi
+    layers=(); while IFS= read -r f; do [[ -n "$f" ]] && layers+=("$f"); done < <(find "$outdir" -maxdepth 1 -name 'ink-[0-9][0-9].png' | sort)
+    say "${#layers[@]} of $n ink layers made"
+    [[ ${#layers[@]} -ge 1 ]] || exit 1
+    python3 "$here/palette" layer-sheet "$outdir/layers.jpg" "$design" "${layers[@]}" >/dev/null || say "could not draw the layer sheet; every layer is still saved"
+    { echo "subpowers layers receipt"
+      echo "door: subpowers layers"
+      echo "design: $(cd "$(dirname "$design")" && pwd)/$(basename "$design") ($size)"
+      echo "inks (bottom to top, biggest first): ${inkarr[*]}"
+      echo "key ground: $key"
+      echo "mode: $mode"
+      echo "layers: ${#layers[@]} of $n"
+      echo "took: $(( $(date +%s) - t0 )) s"
+    } >"$outdir/layers.prompt.txt"
+    if [[ -n "$into" ]]; then
+      # hf-into puts every full-frame layer at the same spot (z-index 0, before the earlier ones), so the
+      # last one mounted is first in the page and drawn underneath: mount top ink first, bottom ink last
+      order=(); for ((k = 1; k <= ${#layers[@]}; k++)); do order+=("$k"); done
+      full=""; for ((j = 0; j < ${#into_args[@]}; j++)); do
+        [[ "${into_args[$j]}" == --place && "${into_args[$((j+1))]:-}" == full ]] && full=1
+      done
+      if [[ -n "$full" ]]; then order=(); for ((k = ${#layers[@]}; k >= 1; k--)); do order+=("$k"); done; fi
+      for k in "${order[@]}"; do
+        f="${layers[$((k-1))]}"
+        python3 "$here/hf-into" add --project "$into" --file "$f" --kind image --name "ink-$k" \
+          --prompt "ink $k of $n (${inkarr[$((k-1))]}) from $(basename "$design")" ${into_args[@]+"${into_args[@]}"} ${into_add[@]+"${into_add[@]}"} \
+          || { say "ink $k was not mounted (fix the project, then: subpowers hf add --project \"$into\" --file \"$f\")"; exit 1; }
+      done
+    fi
+    if [[ -f "$outdir/layers.jpg" ]]; then echo "$outdir/layers.jpg"; else echo "$outdir"; fi
+    ;;
   refs)
     sub="${1:-list}"; [[ $# -gt 0 ]] && shift
     case "$sub" in
       add)
-        [[ $# -ge 2 ]] || { say "usage: subpowers refs add NAME IMG..."; exit 2; }
+        [[ $# -ge 2 ]] || { say "usage: subpowers refs add NAME [--kind person|style] IMG..."; exit 2; }
         name="$1"; shift; valid_ref_name "$name" || exit 2
-        dir="$HOME_DIR/refs/$name"; mkdir -p "$dir"
-        for img in "$@"; do
+        kind=""; imgs=()
+        while [[ $# -gt 0 ]]; do
+          case "$1" in
+            --kind) [[ $# -ge 2 && ( "$2" == person || "$2" == style ) ]] || { say "--kind person|style"; exit 2; }; kind="$2"; shift 2 ;;
+            *) imgs+=("$1"); shift ;;
+          esac
+        done
+        [[ ${#imgs[@]} -ge 1 ]] || { say "usage: subpowers refs add NAME [--kind person|style] IMG..."; exit 2; }
+        dir="$HOME_DIR/refs/$name"
+        have_n=0; [[ -d "$dir" ]] && have_n="$(ref_files "$name" 2>/dev/null | grep -c . || true)"
+        if [[ "$kind" == style ]] || ref_is_style "$name"; then   # the cap counts stills already in the set
+          [[ $((have_n + ${#imgs[@]})) -le 10 ]] || { say "a style set takes at most 10 references ($name has $have_n)"; exit 2; }
+        fi
+        mkdir -p "$dir"; added=0
+        for img in "${imgs[@]}"; do
           [[ -f "$img" ]] || { say "missing: $img"; continue; }
+          added=$((added+1))
           base="$(basename "$img")"; ext="$(printf '%s' "${base##*.}" | tr '[:upper:]' '[:lower:]')"
           if [[ "$ext" == heic || "$ext" == heif ]] && command -v sips >/dev/null 2>&1; then
             sips -s format jpeg "$img" --out "$dir/${base%.*}.jpg" >/dev/null && echo "$dir/${base%.*}.jpg"
           else cp "$img" "$dir/$base" && echo "$dir/$base"; fi
         done
+        [[ $added -ge 1 ]] || { say "no image was added, so $name was left as it was"; exit 2; }
+        [[ -n "$kind" ]] && printf '%s\n' "$kind" > "$dir/.kind"   # only after a still really landed
         ;;
       list)
         if [[ $# -ge 1 ]]; then ref_files "$1"; else ls -1 "$HOME_DIR/refs" 2>/dev/null || say "no reference sets yet"; fi
@@ -733,6 +1158,7 @@ for p in (json.loads(sys.argv[1]).get("ref_images") or [])[:1]: print(p)' "$cjso
           [[ $# -ge 2 ]] || usage
           rf="$(ref_files "$2")" || exit 3
           while IFS= read -r f; do [[ -n "$f" ]] && { vargs+=(--ref "$f"); has_src=1; }; done <<< "$rf"
+          if ref_is_style "$2"; then prompt="$prompt. $STYLE_SET_TEXT"; fi
           shift 2 ;;
         --aspect) [[ $# -ge 2 ]] || usage; aspect="$2"; vargs+=("$1" "$2"); shift 2 ;;
         --painter)
@@ -804,6 +1230,7 @@ for p in (json.loads(sys.argv[1]).get("ref_images") or [])[:1]: print(p)' "$cjso
     else
       exec python3 "$here/elevenlabs-voice" "$@"
     fi ;;
+  palette|palettes) exec python3 "$here/palette" "$@" ;;
   context|from-url) exec python3 "$here/context-ref" "$@" ;;
   carousel) exec python3 "$here/carousel" "$@" ;;
   think|plan) exec bash "$here/think" "$@" ;;

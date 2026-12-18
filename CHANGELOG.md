@@ -2,6 +2,22 @@
 
 One line per change, with the why. Newest first.
 
+## [Unreleased]
+- `refs add NAME --kind style` saves a named look (up to 10 stills); painting with it adds a look-only line so the subject is never copied.
+- `docs/prompt-moves.md`: ohneis652 prompt moves and recipes from the 87 saved references.
+
+### Added
+- `subpowers layers DESIGN OUTDIR --inks 3 [--local] [--into PROJECT]`: one transparent layer per ink (each painted on a flat key colour, keyed out here), a sheet and the layers stacked again; `--into` mounts each ink as its own HyperFrames layer. Why: split a finished design so each part animates on its own (U09).
+- `subpowers restyle CLIP out.mp4 --prompt "..." [--fps 5] [--steady]`: video to stills, each painted from its own frame, back to video with the original sound. Why: the scribble or stop-motion look on real footage without rotoscoping (U04). It never trims, so it stays clear of the agent ffmpeg cut lock.
+- `image --models soul_2,nano_banana_3,...`: the council board also gets one labeled tile per Higgsfield model (or only those with `--painter higgsfield`). Why: same prompt across models as one labeled grid, to pick a model per job and to post as a lead magnet (U13).
+- `subpowers voice music --from-video CUT.mp4` scores a bed to the finished cut with ElevenLabs video-to-music and writes it beside the cut. Why: the cut itself sets pace and mood better than a text prompt (U11).
+- `subpowers palette IMG... --save NAME` measures a hex palette from reference stills (k-means, biggest colour first, swatch beside it); `image --palette NAME|"#hex,..."` appends only the hex list. Why: painters follow hex codes, not colour words; from Luis's saved references (U05).
+- `subpowers angles` (alias `chain`): one photo in, a B-roll pack of camera angles out. A subscription plans N setups that change only the camera; each shot is painted from the one before plus the photo (`--anchor`: all from shot 1; `--plan`: your own list). Why: Luis, 2026-12-18, from ohneis652's chain reference loop: "Hell yes", for B-roll packs in his reels.
+- `storyboard --chain`: shots painted in order, each from the one before, so people and place hold across a sequence.
+
+### Changed
+- The stop-motion encoder is one shared function (`encode_clip`) used by `stopmotion` and `restyle`; same ffmpeg call as before.
+
 ## [0.5.1] - 2026-12-11
 
 ### Changed

@@ -29,7 +29,11 @@ subpowers soul list | get NAME | create NAME p1.jpg p2.jpg p3.jpg p4.jpg p5.jpg 
 subpowers intone /abs/talk.mp4 --character me.jpg --location room.jpg --audio voice.wav [--aspect 9:16] [--resolution 1080p]
 subpowers refs add NAME photo1.jpg photo2.heic ...     # save a reference set once (a person, room, product, world)
 subpowers video "<prompt>" /abs/out.mp4 [--painter grok|higgsfield] [--model seedance_2_5|gemini_omni_flash_1_2|veo3_1|kling4_0] [--first IMG] [--ref IMG|VID]... [--audio FILE]... [--refs NAME] [--duration 1-15] [--aspect 16:9|9:16]
-subpowers storyboard shots.txt /abs/outdir [--refs NAME] [--painter P] [--style "..."]
+subpowers storyboard shots.txt /abs/outdir [--refs NAME] [--painter P] [--style "..."] [--chain]
+subpowers angles "<subject>" /abs/outdir --refs NAME [--shots 12] [--anchor] [--plan angles.txt]
+subpowers palette still1.jpg still2.jpg [--colors 6] --save NAME   # measure a hex palette; then: image ... --palette NAME
+subpowers restyle clip.mp4 /abs/out.mp4 --prompt "pencil scribble on paper" [--fps 5] [--steady]
+subpowers layers design.png /abs/outdir [--inks 3] [--local] [--into PROJECT]
 subpowers powers      # connected subscriptions, video engines, and MCP readiness
 subpowers doctor      # live-checks every painter and names the exact fix
 subpowers --version   # installed version
@@ -38,6 +42,7 @@ subpowers --version   # installed version
 - stdout is the saved path (for `council`: one path per painter, then the `-all.jpg` side-by-side comparison board). Beside each image: `out.prompt.txt` receipt and `out.original.*` when resized or converted.
 - Always inspect every generated image before showing, describing, or building on it.
 - **Offer choices when taste matters:** run `--painter council` (3 subscription options side-by-side) or add `--with-higgsfield` (4 options when Higgsfield credits are approved) so the user picks the winner.
+- **Model grid:** `--painter council --with-higgsfield --models soul_2,nano_banana_3,seedream_5` adds one labeled tile per Higgsfield model to the `-all.jpg` board (`--painter higgsfield --models ...` = Higgsfield models only). Short names map to job ids (`soul_2` = `text2image_soul_v2`, `seedream_5` = `seedream_5_5`). Each model is priced and capped before it paints; it spends plan credits. The board doubles as the "comment the model" post.
 
 ## Pick the Painter
 
@@ -90,8 +95,16 @@ subpowers --version   # installed version
 - **Opt-in Paid / Creator Tools (clearly separated from $0 subscriptions; never auto-invoked):**
   - **Higgsfield** (`--painter higgsfield`, `--soul-id`, `intone`): spends Higgsfield plan credits (priced first + capped).
   - **ElevenLabs** (`subpowers voice status|voices|speak|sfx|music`, or `intone --speak`): spends ElevenLabs plan characters/credits; ask user before paid generation (supports `--dry-run`, `elevenlabs auth login` OAuth Keychain, or `ELEVENLABS_API_KEY`).
+  - **A bed scored to the cut:** `subpowers voice music --from-video CUT.mp4 [--prompt "..."] [--tags a,b] [--sfx] [--use-audio]` sends the finished cut to ElevenLabs video-to-music and writes `CUT.music.mp3` beside it (receipt `CUT.music.prompt.txt`). Limits: 200 MB, 600 s. Needs ElevenLabs CLI 1.20+ (`music video_to_music`). Paid; it says so when it runs.
   - **Poppy AI & TokScript** (`subpowers context <URL|@handle> --source poppy|tokscript`): opt-in paid creator-library tools for IG/TikTok/YT viral transcripts, hooks, on-screen text, and carousel references (`POPPY_MCP_KEY` / `TOKSCRIPT_API_KEY` via env or `SUBPOWERS_ENV_FILES` in `~/.subpowers/config`).
 - **Carousel approval:** Topic or format inputs produce plans only. Review the saved `slides.txt`; render that file into a new output folder with `--approved-sha256 DIGEST` from the review. Edits invalidate that digest.
+- **Prompt moves and recipes:** before painting for a reel, an ad or a client pack, read `docs/prompt-moves.md` (hook number on a prop, readable in-world text, photo as the base layer, print looks, vibe first then product, fake of me, talking quote card), learned from the 87 references Luis saved.
+- **Palettes (hex codes, never colour words):** `subpowers palette IMG... --save NAME` measures the real colours of reference stills (k-means, biggest first) into `~/.subpowers/palettes/NAME.txt` plus a `NAME.png` swatch; `image ... --palette NAME` (or `--palette "#hex,#hex"`) appends only that hex list. Seed one palette per client from their posted frames. Seen 2026-12-18 on ChatGPT with Ryan's studio palette: every tone stayed inside the six codes, but the strict list turned a photo ask into a flat six-tone illustration, so use it for graphics, carousels and posters, and expect it to flatten photos. Small accents (a lilac chest, an LED strip) fall out of 6 colours; raise `--colors` to keep them. Higgsfield Soul HEX is the in-app twin.
+- **Named looks:** `subpowers refs add NAME --kind style IMG...` (up to 10 stills) saves a look; `--refs NAME` then copies only the look, never the subject. Person sets (the default) stay as they were.
+- **Angle packs (B-roll from one photo):** `subpowers angles "<subject>" OUTDIR --refs luis` has a subscription write N camera setups that change only the camera (angle, distance, height, lens), paints shot 1 from the photo, then paints each shot from the shot before plus the photo, so face, outfit, place and light hold. Output: `angle-NN.png`, `angles.jpg` sheet, `angles.prompt.txt` receipt. `--anchor` paints every shot from shot 1 instead. Use it for reel B-roll packs. Source: ohneis652's chain reference loop (`~/.claude/skills/ohneis652-style/references/2026-12-18-45-saved-reels-playbook.md`).
+- **Chained storyboards:** `storyboard --chain` paints shots in order, each from the one before, for a sequence that must keep the same people and place.
+- **Restyle a clip (no rotoscoping):** `subpowers restyle CLIP.mp4 out.mp4 --prompt "pencil scribble on paper" [--fps 5] [--steady]` pulls stills at `--fps` (5 reads hand-made), paints each one with its own frame as the reference so poses and framing hold, and rebuilds the clip with the stop-motion encoder under the clip's own sound. `--steady` also matches every frame to restyled frame 1 (less flicker). A still that fails holds the frame before it so the sound stays in sync; `--resume` paints only the missing ones. Every still is one paint: 2 s at 5 fps = 10 paints, capped by `--max-frames 60`. It never trims (a trim is a cut, and cuts go through the editing door and its ffmpeg lock): give it a clip already cut to length. `--into PROJECT` mounts the result as one layer.
+- **Ink layers (animate each part on its own):** `subpowers layers DESIGN.png OUTDIR --inks 3` measures the design's inks, paints each ink alone on a flat key colour far from every ink (painters cannot paint transparency), and keys that colour out here: `ink-NN.png` (RGBA, bottom to top, biggest ink first), `layers.jpg` sheet (original, each layer on a checkerboard, stacked again), `stack.png`, `layers.prompt.txt`. Painted layers complete the parts one ink hides behind another. `--local` skips painting and gives each pixel to its nearest ink (exact and free; hidden parts stay holes). `--palette NAME` names the inks yourself. `--into PROJECT` mounts every ink as its own HyperFrames layer. Needs Pillow.
 - **Stop-motion:** `subpowers stopmotion "<concept>" out.mp4` plans frames via `subpowers think`, anchors every frame to frame 1 (`--chain` optional), and encodes H.264 `.mp4` + looping `.webp` (`--resume` skips finished frames).
 
 ## Into a HyperFrames Project (`--into PROJECT`)
@@ -141,3 +154,4 @@ subpowers hf remove --project PROJECT --layer gen-<slug>
 - `.claude-plugin/` + `.mcp.json` + `commands/`: Claude Code native plugin.
 - `plugin.json` + `mcp_config.json` + `rules/subpowers.mdc` + `skills/subpowers/SKILL.md`: Antigravity & cross-harness native plugin.
 - `bin/doctor`, `bin/canary`, `bin/hf-into`, `bin/set-plate`, `install.sh`.
+- `bin/palette`: hex palettes (`subpowers palette`) and the ink helpers behind `subpowers layers`.
