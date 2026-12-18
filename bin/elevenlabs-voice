@@ -11,6 +11,8 @@ Usage:
   elevenlabs-voice speak "<text>" <out.mp3|out.wav> [--voice NAME_OR_ID] [--model MODEL] [--env ROOM] [--dry-run]
   elevenlabs-voice sfx "<prompt>" <out.mp3|out.wav> [--duration SEC] [--loop] [--dry-run]
   elevenlabs-voice music "<prompt>" <out.mp3> [--duration SEC] [--instrumental] [--dry-run]
+  elevenlabs-voice music --from-video CUT.mp4 [bed.mp3] [--prompt TEXT] [--tags a,b] [--sfx] [--use-audio] [--dry-run]
+      a bed scored to the cut itself (ElevenLabs video-to-music); default out is CUT.music.mp3 beside the cut
 
 Exit codes:
   0 success
@@ -422,7 +424,121 @@ def cmd_sfx(argv: list[str]) -> int:
     return 0
 
 
+def video_seconds(path: Path) -> float | None:
+    probe = shutil.which("ffprobe")
+    if not probe:
+        return None
+    try:
+        r = subprocess.run([probe, "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(path)],
+                           capture_output=True, text=True, timeout=30)
+        return float(r.stdout.strip())
+    except (subprocess.SubprocessError, ValueError):
+        return None
+
+
+def cmd_music_from_video(argv: list[str]) -> int:
+    """music --from-video CUT.mp4 [OUT]: ElevenLabs scores the cut itself (pace, cuts, mood), so the bed fits
+    the edit instead of a prompt's guess. Written beside the cut unless OUT is given."""
+    usage = 'usage: subpowers voice music --from-video CUT.mp4 [bed.mp3] [--prompt "..."] [--tags a,b] [--sfx] [--use-audio] [--dry-run]'
+    if not argv or argv[0].startswith("-"):
+        say(usage); return 2
+    cut = Path(argv[0]).resolve()
+    rest = argv[1:]
+    out_path: Path | None = None
+    if rest and not rest[0].startswith("--"):
+        out_path = Path(rest[0]).resolve(); rest = rest[1:]
+    desc, tags, sfx, use_audio, dry = "", [], False, False, False
+    model = cfg_get("ELEVENLABS_MUSIC_MODEL", "")
+    fmt = ""
+    i = 0
+    while i < len(rest):
+        a = rest[i]
+        if a in ("--prompt", "--description") and i + 1 < len(rest):
+            desc = rest[i + 1]; i += 2
+        elif a == "--tags" and i + 1 < len(rest):
+            tags = [t.strip() for t in rest[i + 1].split(",") if t.strip()]; i += 2
+        elif a == "--sfx":
+            sfx = True; i += 1
+        elif a == "--use-audio":
+            use_audio = True; i += 1
+        elif a == "--model" and i + 1 < len(rest):
+            model = rest[i + 1]; i += 2
+        elif a == "--format" and i + 1 < len(rest):
+            fmt = rest[i + 1]; i += 2
+        elif a == "--dry-run":
+            dry = True; i += 1
+        else:
+            say(f"unknown arg: {a}"); say(usage); return 2
+    if not cut.is_file():
+        say(f"cut not found: {cut}"); return 2
+    if len(tags) > 10:
+        say("--tags takes at most 10 style tags"); return 2
+    if len(desc) > 4100:
+        say("--prompt is at most 4100 characters"); return 2
+    size = cut.stat().st_size
+    if size > 200 * 1024 * 1024:
+        say(f"the cut is {size / 1048576:.0f} MB; ElevenLabs video-to-music takes at most 200 MB (export a smaller proxy)"); return 2
+    secs = video_seconds(cut)
+    if secs is not None and secs > 600:
+        say(f"the cut is {secs:.0f} s; ElevenLabs video-to-music takes at most 600 s"); return 2
+    if out_path is None:
+        out_path = cut.with_name(cut.stem + ".music.mp3")
+    if out_path.resolve() == cut:
+        say("the bed would overwrite the cut; give another out path"); return 2
+    cmd = ["music", "video_to_music", "--videos", str(cut), "-o", str(out_path)]
+    if desc:
+        cmd += ["--description", desc]
+    for t in tags:
+        cmd += ["--tags", t]
+    if sfx:
+        cmd += ["--add-sfx", "true"]
+    if use_audio:
+        cmd += ["--use-audio-as-reference", "true"]
+    if model:
+        cmd += ["--model-id", model]
+    if fmt:
+        cmd += ["--output-format", fmt]
+    if dry:
+        print(json.dumps({
+            "dry_run": True, "paid_tool": "elevenlabs-video-to-music", "cut": str(cut),
+            "cut_seconds": secs, "description": desc, "tags": tags, "sfx": sfx,
+            "use_audio_as_reference": use_audio, "output_path": str(out_path),
+        }, indent=2))
+        return 0
+    say(f"using ElevenLabs video-to-music (paid, your plan credits) on {cut.name}"
+        + (f" ({secs:.1f} s)" if secs is not None else ""))
+    t0 = time.time()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    r = run_el(cmd, timeout=600)
+    if r.returncode != 0 or not out_path.is_file() or out_path.stat().st_size == 0:
+        err = (r.stderr or r.stdout or "").strip()
+        if any(w in err.lower() for w in ("not logged in", "unauthorized", "401", "auth login")):
+            say("not logged in to ElevenLabs (run: elevenlabs auth login, or set ELEVENLABS_API_KEY)")
+            return 3
+        say(f"video-to-music failed: {err[-400:]}")
+        return 1
+    write_receipt(out_path, desc or "(scored from the cut, no prompt)", {
+        "door": "subpowers voice music --from-video (ElevenLabs video-to-music, paid plan tool)",
+        "cut": str(cut),
+        "cut_seconds": round(secs, 2) if secs is not None else "unknown (no ffprobe)",
+        "tags": ", ".join(tags) or "none",
+        "sfx_cues": sfx,
+        "use_audio_as_reference": use_audio,
+        "model": model or "CLI default",
+        "bytes": out_path.stat().st_size,
+        "wall_s": round(time.time() - t0, 1),
+    })
+    index_library(out_path)
+    print(str(out_path))
+    return 0
+
+
 def cmd_music(argv: list[str]) -> int:
+    if "--from-video" in argv:
+        j = argv.index("--from-video")
+        if j + 1 >= len(argv):
+            say("--from-video needs the cut: subpowers voice music --from-video CUT.mp4"); return 2
+        return cmd_music_from_video([argv[j + 1]] + argv[:j] + argv[j + 2:])
     if len(argv) < 2:
         say('usage: subpowers voice music "<prompt>" <out.mp3> [--duration SEC] [--instrumental] [--dry-run]')
         return 2

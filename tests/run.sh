@@ -770,6 +770,8 @@ check "exit 0" exits 0
 check "opt-in line" has "$C/stdout" "higgsfield +installed +\\(opt-in"
 
 echo "== palette, model grids, restyle, layers, video-to-music (upgrades from Luis's saved references)"
+mkpath "$T/path-media" codex agy grok curl higgsfield ffmpeg elevenlabs
+if [[ -n "${SUBPOWERS_TEST_SIPS:-}" ]] && p="$(type -P sips)"; then ln -sf "$p" "$T/path-media/sips"; fi
 mkimg() { python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), tuple(int(x) for x in sys.argv[5].split(",")))' "$stubs" "$@"; }
 
 newcase "palette: hex codes measured from stills, biggest first, saved by name with a swatch"
@@ -807,6 +809,25 @@ run bash "$bin/subpowers" image "a mug" "$C/out/mug.png" --painter chatgpt --pal
 check "exit 3" exits 3
 check "says how to make one" has "$C/stderr" "subpowers palette IMG"
 check "nothing painted" paints 0
+
+newcase "voice music --from-video: a bed scored to the cut, written beside it"
+printf 'not really a video' >"$C/out/cut.mp4"
+P="$T/path-media" run bash "$bin/subpowers" voice music --from-video "$C/out/cut.mp4" --prompt "tense build" --tags "cinematic,drums"
+check "exit 0" exits 0
+check "prints the bed beside the cut" printed "$C/out/cut.music.mp3"
+check "the bed exists" test -s "$C/out/cut.music.mp3"
+check "ElevenLabs video-to-music was called" called '"elevenlabs"' '"video_to_music"'
+check "the cut was sent" called '"video_to_music"' "\"--videos\", \"$C/out/cut.mp4\""
+check "each tag passed" called '"video_to_music"' '"--tags", "drums"'
+check "says it is the paid tool" has "$C/stderr" "paid, your plan credits"
+check "receipt names the cut" has "$C/out/cut.music.prompt.txt" "cut: $C/out/cut.mp4"
+check "indexed in the library" has "$C/home/.subpowers/library.jsonl" "cut.music.mp3"
+
+newcase "voice music --from-video: a missing cut refuses before any call"
+P="$T/path-media" run bash "$bin/subpowers" voice music --from-video "$C/out/none.mp4"
+check "exit 2" exits 2
+check "says not found" has "$C/stderr" "cut not found"
+check "ElevenLabs never called" hasnt "$C/stub.log" '"video_to_music"'
 
 echo
 echo "$pass passed, $fail failed"

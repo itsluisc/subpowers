@@ -13,6 +13,8 @@
 #   subpowers intone out.mp4 --character IMG --location IMG (--audio VOICE.wav | --speak "TEXT" [--voice NAME]) [--prompt "..."] [--aspect 9:16]
 #                                                       Higgsfield Intone: character + real room + voice (2-30s) -> 1080p talking video
 #   subpowers voice status|voices|speak|sfx|music ...   opt-in paid tool (ElevenLabs CLI): speech, sound effects, music beds
+#   subpowers voice music --from-video CUT.mp4 [bed.mp3] [--prompt "..."] [--tags a,b]
+#                                                       a music bed scored to a finished cut, written beside it (ElevenLabs video-to-music)
 #   subpowers context status|<URL|@handle> [--source auto|public|tokscript|poppy] [--json]
 #                                                       extract X/YouTube/IG/TikTok/webpage context & ref images (public + opt-in TokScript/Poppy)
 #   subpowers carousel slides.txt|--topic T OUTDIR [--style-ref IMG|--style-url URL|--creator @h] [--test-cover]
