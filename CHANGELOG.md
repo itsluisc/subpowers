@@ -7,6 +7,7 @@ One line per change, with the why. Newest first.
 - `docs/prompt-moves.md`: ohneis652 prompt moves and recipes from the 87 saved references.
 
 ### Added
+- `subpowers palette IMG... --save NAME` measures a hex palette from reference stills (k-means, biggest colour first, swatch beside it); `image --palette NAME|"#hex,..."` appends only the hex list. Why: painters follow hex codes, not colour words; from Luis's saved references (U05).
 - `subpowers angles` (alias `chain`): one photo in, a B-roll pack of camera angles out. A subscription plans N setups that change only the camera; each shot is painted from the one before plus the photo (`--anchor`: all from shot 1; `--plan`: your own list). Why: Luis, 2026-12-18, from ohneis652's chain reference loop: "Hell yes", for B-roll packs in his reels.
 - `storyboard --chain`: shots painted in order, each from the one before, so people and place hold across a sequence.
 

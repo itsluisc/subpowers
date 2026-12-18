@@ -769,6 +769,45 @@ run bash "$bin/subpowers" powers
 check "exit 0" exits 0
 check "opt-in line" has "$C/stdout" "higgsfield +installed +\\(opt-in"
 
+echo "== palette, model grids, restyle, layers, video-to-music (upgrades from Luis's saved references)"
+mkimg() { python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), tuple(int(x) for x in sys.argv[5].split(",")))' "$stubs" "$@"; }
+
+newcase "palette: hex codes measured from stills, biggest first, saved by name with a swatch"
+mkimg "$C/a.png" 64 64 200,90,40; mkimg "$C/b.png" 64 64 20,40,160
+run bash "$bin/subpowers" palette "$C/a.png" "$C/b.png" --colors 4 --save client-a
+if pillow; then
+  check "exit 0" exits 0
+  check "prints both colours as hex" has "$C/stdout" "^#C85A28 #1428A0$"
+  check "saved by name" has "$C/home/.subpowers/palettes/client-a.txt" "^#C85A28 "
+  check "names the stills it came from" has "$C/home/.subpowers/palettes/client-a.txt" "from: .*a\.png"
+  check "a swatch to look at" magic "$C/home/.subpowers/palettes/client-a.png" 89504e
+  check "says how to paint with it" has "$C/stderr" "--palette client-a"
+  run bash "$bin/subpowers" palette list
+  check "list names it" has "$C/stdout" "^client-a +#C85A28 #1428A0"
+else
+  check "exit 3 without Pillow" exits 3
+  check "says it needs Pillow" has "$C/stderr" "needs Pillow"
+fi
+
+newcase "image --palette NAME: the exact hex list is appended, no colour words"
+mkdir -p "$C/home/.subpowers/palettes"; printf '# a palette\n#C85A28 60.0%%\n#1428A0 40.0%%\n' >"$C/home/.subpowers/palettes/client-a.txt"
+run bash "$bin/subpowers" image "a mug on a desk" "$C/out/mug.png" --painter chatgpt --palette client-a
+check "exit 0" exits 0
+check "the hex list is in the prompt" has "$C/out/mug.prompt.txt" "exact hex values only.*#C85A28 #1428A0"
+check "no colour words added" hasnt "$C/out/mug.prompt.txt" "(orange|blue|rust|navy|teal)"
+check "one paint" paints 1 codex
+
+newcase "image --palette \"#hex,#hex\": codes given inline"
+run bash "$bin/subpowers" image "a mug" "$C/out/mug.png" --painter chatgpt --palette "#112233,#aabbcc"
+check "exit 0" exits 0
+check "both codes, upper case" has "$C/out/mug.prompt.txt" "#112233 #AABBCC"
+
+newcase "image --palette: an unknown palette refuses before painting"
+run bash "$bin/subpowers" image "a mug" "$C/out/mug.png" --painter chatgpt --palette nobody
+check "exit 3" exits 3
+check "says how to make one" has "$C/stderr" "subpowers palette IMG"
+check "nothing painted" paints 0
+
 echo
 echo "$pass passed, $fail failed"
 [[ $fail -eq 0 ]] && exit 0

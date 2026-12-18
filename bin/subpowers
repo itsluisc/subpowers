@@ -3,6 +3,9 @@
 #
 # Usage:
 #   subpowers image "<prompt>" out.png [--painter P|council] [--with-higgsfield] [--size WxH] [--ref IMG]... [--refs NAME] [--from-url URL] [--context-file FILE] [--soul-id ID] [--cinematic]
+#             [--palette NAME|"#hex,#hex"]  appends the exact hex codes (no colour words) to the prompt
+#   subpowers palette IMG... [--colors 6] [--save NAME]  |  palette list | show NAME
+#                                                       k-means hex list measured from reference stills (a client's posted frames)
 #   subpowers avatar|sheet NAME|--from IMG out.png [--painter P|council] [--style photoreal|3d-toon]
 #                                                       dark neutral gray (#3A3A3C) character turnaround sheet
 #   subpowers soul list | get NAME_OR_UUID | create NAME IMG1..IMG5 [--cinematic] [--wait]
@@ -296,6 +299,9 @@ into_end() {  # into_end <media file> <kind> <prompt>
 # (bin/set-plate) becomes one more reference, and the prompt is told to paint on that set. The people are removed
 # because painters borrow faces from every reference; to put a real person in the shot, add their own --refs.
 STYLE_SET_TEXT="Copy only the look of the style references: palette, light, grain, medium, texture and framing habits. Never copy their subject, people, faces, logos or text; the subject is the one this prompt names."
+# --palette NAME: the hex list measured by `subpowers palette`, never colour words (they mean a different
+# colour to every model; a hex code does not).
+PALETTE_TEXT="Palette, exact hex values only, use these and no others:"
 ref_is_style() { [[ "$(cat "$HOME_DIR/refs/$1/.kind" 2>/dev/null)" == style ]]; }
 MATCH_SET_TEXT="Shot on the same set as the reference plate (the set photo with the people blurred out): same lighting direction, colour temperature and contrast, same colour palette, lens, depth of field and grain, so it looks filmed in that room by that camera. Ignore the blurred patch in the plate; never copy it and never invent a person from it."
 set_plate() {
@@ -321,6 +327,12 @@ case "$cmd" in
         --cinematic) hf_args+=(--cinematic); shift ;;
         --size) [[ $# -ge 2 ]] || usage; has_size=1; args+=("$1" "$2"); shift 2 ;;
         --from-url) [[ $# -ge 2 ]] || usage; from_urls+=("$2"); shift 2 ;;
+        --palette)
+          [[ $# -ge 2 ]] || usage
+          pal="$(python3 "$here/palette" hex "$2")" || exit $?
+          prompt="$prompt
+
+$PALETTE_TEXT $pal"; shift 2 ;;
         --source) [[ $# -ge 2 ]] || usage; context_source="$2"; shift 2 ;;
         --no-url-images) no_url_images=1; shift ;;
         --context-file) [[ $# -ge 2 ]] || usage; ctx_files+=("$2"); shift 2 ;;
@@ -932,6 +944,7 @@ for p in (json.loads(sys.argv[1]).get("ref_images") or [])[:1]: print(p)' "$cjso
     else
       exec python3 "$here/elevenlabs-voice" "$@"
     fi ;;
+  palette|palettes) exec python3 "$here/palette" "$@" ;;
   context|from-url) exec python3 "$here/context-ref" "$@" ;;
   carousel) exec python3 "$here/carousel" "$@" ;;
   think|plan) exec bash "$here/think" "$@" ;;
