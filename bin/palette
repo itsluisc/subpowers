@@ -271,11 +271,27 @@ def cmd_list(_argv: list[str]) -> int:
 
 # ---- layers (subpowers layers) -----------------------------------------------------------------
 
+KEY_CLEAR = 110.0   # alpha_from_key's hi: an ink at least this far from the ground stays fully opaque
+
+
 def key_for(inks) -> str:
-    """A flat background colour as far as possible from every ink, so it keys out cleanly."""
-    cands = ["#FFFFFF", "#000000", "#00FF00", "#FF00FF", "#00FFFF", "#0000FF"]
+    """A flat background colour as far as possible from every ink, so it keys out cleanly.
+    The six plain grounds come first (painters hold a plain ground best); when none of them is clear of
+    every ink (a design that uses them as inks), the whole RGB cube is searched in steps of 17."""
     rgbs = [from_hex(h) for h in inks]
-    return max(cands, key=lambda c: min(d2(from_hex(c), r) for r in rgbs) if rgbs else 0)
+    if not rgbs:
+        return "#FFFFFF"
+    def gap(c):
+        return min(d2(from_hex(c), r) for r in rgbs)
+    plain = max(["#FFFFFF", "#000000", "#00FF00", "#FF00FF", "#00FFFF", "#0000FF"], key=gap)
+    if gap(plain) >= KEY_CLEAR ** 2:
+        return plain
+    steps = range(0, 256, 17)
+    best = max((f"#{r:02X}{g:02X}{b:02X}" for r in steps for g in steps for b in steps), key=gap)
+    if gap(best) < KEY_CLEAR ** 2:
+        say(f"no ground colour is {KEY_CLEAR:.0f} away from every ink; nearest ink is {gap(best) ** 0.5:.0f} "
+            f"from {best}, so parts of a layer may key out")
+    return best
 
 
 def cmd_layer_plan(argv: list[str]) -> int:

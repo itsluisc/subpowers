@@ -1044,6 +1044,29 @@ if pillow; then
   check "linted around each mount" called '"hyperframes"' '"lint"'
 fi
 
+newcase "layers --into --place full: bottom ink first in the page, so the stack matches stack.png"
+if pillow; then
+  mkdesign "$C/design.png"; mkdir -p "$C/proj"
+  printf '<!doctype html><html><body><div id="root" data-duration="5" data-width="1080" data-height="1920"></div></body></html>\n' >"$C/proj/index.html"
+  run SUBPOWERS_HYPERFRAMES="$stubs/hyperframes" bash "$bin/subpowers" layers "$C/design.png" "$C/out/lay" --inks 3 --local --into "$C/proj" --place full
+  check "exit 0" exits 0
+  check "ink 1, 2, 3 in page order" env -i HOME="$T" PATH="$P" python3 -c 'import re,sys
+ids = re.findall(r"gen-ink-(\d+)", open(sys.argv[1]).read())
+seen = [i for n, i in enumerate(ids) if i not in ids[:n]]
+sys.exit(0 if seen == ["1", "2", "3"] else 1)' "$C/proj/index.html"
+fi
+
+newcase "layers key ground: never one of the inks, even when the inks use every plain ground"
+check "six plain inks get a seventh colour far from all of them" env -i HOME="$T" PATH="$P" python3 -c 'import subprocess,sys
+inks = ["#FFFFFF", "#000000", "#00FF00", "#FF00FF", "#00FFFF", "#0000FF"]
+k = subprocess.run([sys.argv[1], "layer-keycolor", *inks], capture_output=True, text=True).stdout.strip()
+rgb = lambda h: tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
+gap = min(sum((a - b) ** 2 for a, b in zip(rgb(k), rgb(h))) ** 0.5 for h in inks)
+sys.exit(0 if k not in inks and gap >= 110 else 1)' "$bin/palette"
+check "plain designs still get a plain ground" env -i HOME="$T" PATH="$P" python3 -c 'import subprocess,sys
+k = subprocess.run([sys.argv[1], "layer-keycolor", "#781414", "#142878"], capture_output=True, text=True).stdout.strip()
+sys.exit(0 if k in ("#FFFFFF", "#00FF00", "#00FFFF") else 1)' "$bin/palette"
+
 echo
 echo "$pass passed, $fail failed"
 [[ $fail -eq 0 ]] && exit 0

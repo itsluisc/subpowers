@@ -1058,9 +1058,15 @@ for f in json.loads(sys.argv[1])["frames"]: print(" ".join(str(f).split()))' "$j
       echo "took: $(( $(date +%s) - t0 )) s"
     } >"$outdir/layers.prompt.txt"
     if [[ -n "$into" ]]; then
-      k=0
-      for f in "${layers[@]}"; do
-        k=$((k+1))
+      # hf-into puts every full-frame layer at the same spot (z-index 0, before the earlier ones), so the
+      # last one mounted is first in the page and drawn underneath: mount top ink first, bottom ink last
+      order=(); for ((k = 1; k <= ${#layers[@]}; k++)); do order+=("$k"); done
+      full=""; for ((j = 0; j < ${#into_args[@]}; j++)); do
+        [[ "${into_args[$j]}" == --place && "${into_args[$((j+1))]:-}" == full ]] && full=1
+      done
+      if [[ -n "$full" ]]; then order=(); for ((k = ${#layers[@]}; k >= 1; k--)); do order+=("$k"); done; fi
+      for k in "${order[@]}"; do
+        f="${layers[$((k-1))]}"
         python3 "$here/hf-into" add --project "$into" --file "$f" --kind image --name "ink-$k" \
           --prompt "ink $k of $n (${inkarr[$((k-1))]}) from $(basename "$design")" ${into_args[@]+"${into_args[@]}"} ${into_add[@]+"${into_add[@]}"} \
           || { say "ink $k was not mounted (fix the project, then: subpowers hf add --project \"$into\" --file \"$f\")"; exit 1; }
