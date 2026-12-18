@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Stand-in for ffmpeg: logs its arguments and writes a small MP4-looking file at the output path."""
+"""Stand-in for ffmpeg: logs its arguments and writes a small MP4-looking file at the output path
+(or numbered PNG stills when the output is a %04d pattern)."""
 import os
 import sys
 
@@ -15,6 +16,14 @@ if os.environ.get("STUB_FFMPEG_FAIL"):
     print("ffmpeg stub: forced failure", file=sys.stderr)
     sys.exit(1)
 out = a[-1]
+if "%0" in out:  # an image-sequence output (restyle pulls stills): write numbered real PNGs
+    import fakeimg  # noqa: E402
+    n = int(os.environ.get("STUB_FFMPEG_FRAMES", "4"))
+    if "-frames:v" in a:
+        n = min(n, int(a[a.index("-frames:v") + 1]))
+    for i in range(1, n + 1):
+        fakeimg.png(out % i, 360, 640)
+    sys.exit(0)
 with open(out, "wb") as f:
     f.write(b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom" + b"\x00" * 64)
 sys.exit(0)

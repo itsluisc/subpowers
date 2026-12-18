@@ -23,6 +23,9 @@
 #   subpowers storyboard shots.txt OUTDIR [--refs NAME] [--painter P] [--size WxH] [--style "..."] [--chain]
 #   subpowers angles "<subject>" OUTDIR (--ref IMG|--refs NAME) [--shots 12] [--plan angles.txt] [--anchor] [--painter P] [--size WxH]
 #                                                       one photo -> a B-roll pack of camera angles, each shot painted from the one before
+#   subpowers restyle VIDEO out.mp4 --prompt "..." [--fps 5] [--max-frames 60] [--steady] [--painter P] [--refs NAME] [--palette NAME] [--resume]
+#                                                       video to stills, each repainted from its own frame, back to video with the original sound
+#                                                       (give it a clip already cut to length; it never trims, so it stays clear of the cut lock)
 #   subpowers refs add NAME IMG...  |  refs list [NAME]  |  refs path NAME
 #   subpowers slideshow OUT.webp IMG... [--width 880]    looping slider of your picks (plays in any README)
 #   subpowers stopmotion "<concept>" out.mp4 [--frames 8] [--fps 6] [--chain] [--plan frames.txt] [--refs NAME] [--audio bed.m4a] [--resume]
@@ -321,6 +324,29 @@ set_plate() {
   local dir="$HOME_DIR/plates"; mkdir -p "$dir"
   local out="$dir/plate-$(date +%Y%m%d-%H%M%S)-$$-$RANDOM.png"
   "$here/set-plate" "$1" "$out" | tail -n 1
+}
+
+# The stills-to-clip encoder (stopmotion, restyle): an mp4 (H.264, yuv420p, faststart) from an image
+# sequence (numbered links in one folder, one extension), never a concat list: a stills-to-clip encode
+# is not a cut, and it stays clear of any cut guard on the machine.
+#   encode_clip OUT FPS WxH LOOPS WORKDIR FRAME...   sound: enc_ain=(ffmpeg input args), enc_map=(map args)
+enc_ain=(); enc_map=()
+encode_clip() {
+  local out="$1" fps="$2" wh="$3" loops="$4" work="$5"; shift 5
+  local w="${wh%x*}" h="${wh#*x}" seq="$work/seq" ext="${1##*.}" i=0 l f dst vf
+  w=$((w / 2 * 2)); h=$((h / 2 * 2))
+  rm -rf "$seq"; mkdir -p "$seq"
+  for ((l = 0; l < loops; l++)); do
+    for f in "$@"; do
+      i=$((i+1)); dst="$seq/$(printf '%04d' "$i").$ext"
+      if [[ "${f##*.}" == "$ext" ]]; then ln -s "$f" "$dst"
+      else python3 "$here/imgops" convert "$f" "$dst" 2>/dev/null || i=$((i-1)); fi
+    done
+  done
+  vf="scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=white,setsar=1,format=yuv420p"
+  ffmpeg -y -loglevel error -framerate "$fps" -i "$seq/%04d.$ext" ${enc_ain[@]+"${enc_ain[@]}"} -vf "$vf" \
+    -c:v libx264 -crf 18 -preset medium -pix_fmt yuv420p -r "$fps" ${enc_map[@]+"${enc_map[@]}"} \
+    -movflags +faststart "$out" </dev/null 2>"$work/ffmpeg.log" && [[ -s "$out" ]]
 }
 
 cmd="${1:-help}"; [[ $# -gt 0 ]] && shift
@@ -776,21 +802,8 @@ for f in json.loads(sys.argv[1])["frames"]: print(" ".join(str(f).split()))' "$j
     loops=$(( (3 * fps + ${#got[@]} - 1) / ${#got[@]} )); [[ $loops -ge 1 ]] || loops=1   # at least ~3 s of clip
     made=(); mp4ok=""
     if command -v ffmpeg >/dev/null 2>&1; then
-      # An image sequence (numbered links in one folder, one extension), never a concat list:
-      # a stills-to-clip encode is not a cut, and it stays clear of any cut guard on the machine.
-      seq="$fdir/seq"; rm -rf "$seq"; mkdir -p "$seq"; ext="${got[0]##*.}"; i=0
-      for ((l = 0; l < loops; l++)); do
-        for f in "${got[@]}"; do
-          i=$((i+1)); dst="$seq/$(printf '%04d' "$i").$ext"
-          if [[ "${f##*.}" == "$ext" ]]; then ln -s "$f" "$dst"
-          else python3 "$here/imgops" convert "$f" "$dst" 2>/dev/null || i=$((i-1)); fi
-        done
-      done
-      aargs=(); amap=(); [[ -n "$audio" ]] && { aargs=(-stream_loop -1 -i "$audio"); amap=(-map 0:v:0 -map 1:a:0 -c:a aac -b:a 160k -shortest); }
-      vf="scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=white,setsar=1,format=yuv420p"
-      if ffmpeg -y -loglevel error -framerate "$fps" -i "$seq/%04d.$ext" ${aargs[@]+"${aargs[@]}"} -vf "$vf" \
-           -c:v libx264 -crf 18 -preset medium -pix_fmt yuv420p -r "$fps" ${amap[@]+"${amap[@]}"} \
-           -movflags +faststart "$out" </dev/null 2>"$fdir/ffmpeg.log" && [[ -s "$out" ]]; then
+      enc_ain=(); enc_map=(); [[ -n "$audio" ]] && { enc_ain=(-stream_loop -1 -i "$audio"); enc_map=(-map 0:v:0 -map 1:a:0 -c:a aac -b:a 160k -shortest); }
+      if encode_clip "$out" "$fps" "${w}x${h}" "$loops" "$fdir" "${got[@]}"; then
         made+=("$out"); mp4ok=1
       else
         say "ffmpeg could not make the mp4 ($(tail -n 1 "$fdir/ffmpeg.log")); the frames and the webp still ship"
@@ -834,6 +847,119 @@ for f in json.loads(sys.argv[1])["frames"]: print(" ".join(str(f).split()))' "$j
       into_end "$out" stopmotion "$concept"; exit 0
     fi
     echo "$main"
+    ;;
+  restyle|rotoscope)
+    # Video in, every frame repainted, video out (Luis's saved references, 2026-12-18): ffmpeg pulls stills at
+    # --fps (5 reads as hand-made: scribble, paper, clay), each still is painted with ITS OWN frame as the
+    # reference so poses and framing hold, and the stopmotion encoder rebuilds the clip under the original sound.
+    [[ $# -ge 1 ]] || usage
+    src="$1"; shift; out=""
+    if [[ $# -gt 0 && "$1" != --* ]]; then out="$1"; shift; fi
+    painter="$(norm_painter "${SUBPOWERS_PAINTER:-auto}")"; fps=5; rprompt=""; maxf=60
+    steady=""; resume=""; refargs=(); palargs=()
+    while [[ $# -gt 0 ]]; do
+      if into_opt "$@"; then shift "$INTO_EAT"; continue; fi
+      case "$1" in
+        --prompt|--style) [[ $# -ge 2 ]] || usage; rprompt="$2"; shift 2 ;;
+        --fps) [[ $# -ge 2 ]] || usage; fps="$2"; shift 2 ;;
+        --start) say "restyle never trims (a trim is a cut, and cuts go through the editing door): cut the clip to length first, then restyle it"; exit 2 ;;
+        --max-frames) [[ $# -ge 2 ]] || usage; maxf="$2"; shift 2 ;;
+        --painter) [[ $# -ge 2 ]] || usage; painter="$(norm_painter "$2")"; shift 2 ;;
+        --refs|--ref) [[ $# -ge 2 ]] || usage; refargs+=("$1" "$2"); shift 2 ;;
+        --palette) [[ $# -ge 2 ]] || usage; palargs+=(--palette "$2"); shift 2 ;;
+        --steady) steady=1; shift ;;
+        --resume) resume=1; shift ;;
+        *) say "unknown restyle option: $1"; exit 2 ;;
+      esac
+    done
+    into_check
+    [[ -f "$src" ]] || { say "video not found: $src"; exit 2; }
+    [[ -n "$rprompt" ]] || { say "restyle needs --prompt \"the look\" (for example: pencil scribble on paper)"; exit 2; }
+    [[ "$fps" =~ ^[0-9]+$ && $fps -ge 1 && $fps -le 12 ]] || { say "--fps is 1 to 12 (every still is one paint)"; exit 2; }
+    [[ "$maxf" =~ ^[0-9]+$ && $maxf -ge 2 && $maxf -le 240 ]] || { say "--max-frames is 2 to 240"; exit 2; }
+    command -v ffmpeg >/dev/null 2>&1 || { say "restyle needs ffmpeg (brew install ffmpeg, or apt install ffmpeg)"; exit 3; }
+    if [[ "$painter" == all ]]; then say "restyle uses one painter per clip (a second painter breaks the look); pick one or leave auto"; exit 2; fi
+    if [[ -n "$into" ]]; then
+      [[ -z "$resume" ]] || { say "--resume needs the same out path as the first run; with --into, run it again without --into, then: subpowers hf add"; exit 2; }
+      into_user_out="$out"; into_begin video mp4 "$rprompt"; out="$INTO_OUT"
+    fi
+    [[ -n "$out" ]] || usage
+    if [[ "$painter" == auto ]]; then
+      painter="$(connected)"; painter="${painter%% *}"
+      [[ -n "$painter" ]] || { say "no painter is connected. Run: subpowers doctor"; exit 3; }
+    fi
+    t0=$(date +%s)
+    stem="${out%.*}"; fdir="$stem.frames"; mkdir -p "$fdir/source"
+    fdir="$(cd "$fdir" && pwd)"; stem="$(cd "$(dirname "$stem")" && pwd)/$(basename "$stem")"; out="$stem.mp4"
+    src="$(cd "$(dirname "$src")" && pwd)/$(basename "$src")"
+    # 1. Stills: at --fps, long side at most 1024 (painters work near that), bounded by --max-frames.
+    srcs=(); while IFS= read -r f; do [[ -n "$f" ]] && srcs+=("$f"); done < <(find "$fdir/source" -maxdepth 1 -name 'src-*.png' | sort)
+    if [[ -z "$resume" || ${#srcs[@]} -eq 0 ]]; then
+      rm -f "$fdir/source"/src-*.png
+      vf="fps=${fps},scale=w='if(gte(iw,ih),min(1024,iw),-2)':h='if(gte(iw,ih),-2,min(1024,ih))'"
+      ffmpeg -y -loglevel error -i "$src" -vf "$vf" -frames:v $((maxf + 1)) "$fdir/source/src-%04d.png" \
+        </dev/null 2>"$fdir/extract.log" || { say "ffmpeg could not read stills from $src ($(tail -n 1 "$fdir/extract.log"))"; exit 1; }
+      srcs=(); while IFS= read -r f; do [[ -n "$f" ]] && srcs+=("$f"); done < <(find "$fdir/source" -maxdepth 1 -name 'src-*.png' | sort)
+    fi
+    n=${#srcs[@]}
+    [[ $n -ge 2 ]] || { say "got $n still(s) from $src; a restyle needs at least 2 (is the clip shorter than 1/$fps s?)"; exit 1; }
+    if [[ $n -gt $maxf ]]; then
+      rm -f "$fdir/source"/src-*.png
+      say "that is more than $maxf stills at $fps fps, and every still is one paint: use a shorter clip, lower --fps, or raise --max-frames"; exit 2
+    fi
+    size="$(python3 "$here/imgops" dims "${srcs[0]}")" || { say "could not read the size of ${srcs[0]}"; exit 1; }
+    say "$n stills at $fps fps; painting each from its own frame on $painter ($([[ -n "$steady" ]] && echo 'steady: every frame also matches restyled frame 1' || echo 'each frame on its own'))"
+    # 2. One paint per still, its own frame as the first reference.
+    rframe() { local e; for e in png jpg jpeg webp; do [[ -f "$fdir/frame-$1.$e" ]] && { echo "$fdir/frame-$1.$e"; return 0; }; done; return 1; }
+    paint_still() {  # paint_still K [STEADY_ANCHOR]
+      local k="$1" anchor="${2:-}" nn p
+      nn="$(printf '%04d' "$k")"
+      if [[ -n "$resume" ]] && rframe "$nn" >/dev/null; then return 0; fi
+      p="Frame $k of $n of a restyled video. Repaint the first reference image, one frame of the original video, as: ${rprompt}. Keep everything where it is in that frame: the people, faces, poses, hands, framing, camera angle and every object stay exactly in place; change only the medium, line and colour treatment.${anchor:+ The second reference image is restyled frame 1 of this video: match its medium, line weight, colours and texture exactly.} No text, no letters, no captions, no watermark."
+      bash "$here/subpowers" image "$p" "$fdir/frame-$nn.png" --painter "$painter" --size "$size" --ref "${srcs[$((k-1))]}" \
+        ${anchor:+--ref "$anchor"} ${refargs[@]+"${refargs[@]}"} ${palargs[@]+"${palargs[@]}"} >/dev/null </dev/null
+    }
+    max="${SUBPOWERS_PARALLEL:-3}"; pids=(); k0=1; anchor=""
+    if [[ -n "$steady" ]]; then
+      paint_still 1 || say "frame 1 did not paint; the rest go on without a steady anchor"
+      anchor="$(rframe 0001)" || anchor=""; k0=2
+    fi
+    for ((k = k0; k <= n; k++)); do
+      ( paint_still "$k" "$anchor" ) & pids+=($!)
+      if [[ ${#pids[@]} -ge $max ]]; then wait "${pids[0]}" || say "a frame failed; it will hold the frame before it"; pids=("${pids[@]:1}"); fi
+    done
+    for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid" || say "a frame failed; it will hold the frame before it"; done
+    # 3. A still that did not paint holds the painted frame before it, so the picture never drifts from the sound.
+    got=(); held=0; lead=0; last=""
+    for ((k = 1; k <= n; k++)); do
+      if f="$(rframe "$(printf '%04d' "$k")")"; then
+        for ((j = 0; j < lead; j++)); do got+=("$f"); done; lead=0; got+=("$f"); last="$f"
+      else
+        held=$((held+1)); if [[ -n "$last" ]]; then got+=("$last"); else lead=$((lead+1)); fi
+      fi
+    done
+    [[ $held -lt $n ]] || { say "no still painted; no clip"; exit 1; }
+    [[ $held -eq 0 ]] || say "$held of $n stills did not paint; each holds the frame before it so the sound stays in sync (run it again with --resume to paint only those)"
+    # 4. The clip, under the original sound (if the source has any).
+    enc_ain=(-i "$src"); enc_map=(-map 0:v:0 -map "1:a:0?" -c:a aac -b:a 160k -shortest)
+    encode_clip "$out" "$fps" "$size" 1 "$fdir" "${got[@]}" \
+      || { into_done=1; say "ffmpeg could not make the mp4 ($(tail -n 1 "$fdir/ffmpeg.log")); the frames are in $fdir"; exit 1; }
+    { echo "subpowers restyle receipt"
+      echo "door: subpowers restyle ($painter)"
+      echo "source: $src"
+      echo "stills: $n at $fps fps, $((n - held)) painted, $held held"
+      echo "mode: $([[ -n "$steady" ]] && echo 'steady (own frame + restyled frame 1)' || echo 'own frame only')"
+      echo "size: $size"
+      echo "sound: the source's own track (when it has one)"
+      echo "frames dir: $fdir (each frame has its own receipt; source stills in source/)"
+      echo "took: $(( $(date +%s) - t0 )) s"
+      echo
+      echo "PROMPT (as given):"
+      echo "$rprompt"
+    } >"$stem.prompt.txt"
+    python3 "$here/library" add "$out" >/dev/null 2>&1 || true
+    if [[ -n "$into" ]]; then into_end "$out" video "$rprompt"; exit 0; fi
+    echo "$out"
     ;;
   refs)
     sub="${1:-list}"; [[ $# -gt 0 ]] && shift

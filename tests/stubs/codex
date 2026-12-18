@@ -116,6 +116,10 @@ elif a[:1] == ["exec"]:
         print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "pong"}}))
         print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 900, "output_tokens": 3}}))
         sys.exit(0)
+    fail_on = os.environ.get("STUB_CODEX_FAIL_MATCH")
+    if fail_on and fail_on in prompt:  # one chosen paint fails (restyle: a frame that holds the one before)
+        print(json.dumps({"type": "turn.failed", "error": {"message": "stub paint failure"}}))
+        sys.exit(1)
     m = re.search(r"SIZE: (\d+)x(\d+)", prompt)
     w, h = (int(m.group(1)), int(m.group(2))) if m else (1254, 1254)
     if w == h:

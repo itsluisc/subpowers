@@ -852,6 +852,55 @@ check "exit 2" exits 2
 check "says not found" has "$C/stderr" "cut not found"
 check "ElevenLabs never called" hasnt "$C/stub.log" '"video_to_music"'
 
+newcase "restyle: stills at 5 fps, each painted from its own frame, rebuilt under the original sound"
+printf 'source video' >"$C/clip.mp4"
+P="$T/path-media" run STUB_FFMPEG_FRAMES=4 bash "$bin/subpowers" restyle "$C/clip.mp4" "$C/out/r.mp4" --fps 5 --prompt "pencil scribble on paper" --painter chatgpt
+check "exit 0" exits 0
+check "prints the clip" printed "$C/out/r.mp4"
+check "the clip exists" has "$C/out/r.mp4" "ftyp"
+check "four stills, four paints" paints 4 codex
+check "stills pulled at 5 fps" called '"ffmpeg"' 'fps=5,scale='
+check "still 3 painted from its own frame" has "$C/out/r.frames/frame-0003.prompt.txt" "references: 1 .*src-0003"
+check "the look is in every frame's prompt" has "$C/out/r.frames/frame-0002.prompt.txt" "pencil scribble on paper"
+check "rebuilt at 5 fps from an image sequence" called '"-framerate", "5"' '"-movflags"'
+check "under the source's own sound" called '"-framerate", "5"' '"1:a:0?"'
+check "receipt: 4 stills, 4 painted" has "$C/out/r.prompt.txt" "stills: 4 at 5 fps, 4 painted, 0 held"
+
+newcase "restyle --steady: every later frame also matches restyled frame 1"
+printf 'source video' >"$C/clip.mp4"
+P="$T/path-media" run STUB_FFMPEG_FRAMES=3 bash "$bin/subpowers" restyle "$C/clip.mp4" "$C/out/r.mp4" --prompt "clay" --painter chatgpt --steady
+check "exit 0" exits 0
+check "frame 3: own frame, then restyled frame 1" has "$C/out/r.frames/frame-0003.prompt.txt" "references: 2 .*src-0003.*frame-0001"
+check "frame 1 has only its own frame" has "$C/out/r.frames/frame-0001.prompt.txt" "references: 1 "
+
+newcase "restyle: a still that does not paint holds the one before, so the sound stays in sync"
+printf 'source video' >"$C/clip.mp4"
+P="$T/path-media" run STUB_FFMPEG_FRAMES=4 STUB_CODEX_FAIL_MATCH="Frame 3 of 4" bash "$bin/subpowers" restyle "$C/clip.mp4" "$C/out/r.mp4" --prompt "ink" --painter chatgpt
+check "exit 0" exits 0
+check "says one held" has "$C/stderr" "1 of 4 stills did not paint"
+check "receipt: 3 painted, 1 held" has "$C/out/r.prompt.txt" "4 at 5 fps, 3 painted, 1 held"
+check "the clip still has 4 frames (frame 2 twice)" test "$(ls "$C/out/r.frames/seq" | wc -l | tr -d ' ')" = 4
+
+newcase "restyle: more stills than --max-frames refuses before painting"
+printf 'source video' >"$C/clip.mp4"
+P="$T/path-media" run STUB_FFMPEG_FRAMES=10 bash "$bin/subpowers" restyle "$C/clip.mp4" "$C/out/r.mp4" --prompt "ink" --max-frames 5
+check "exit 2" exits 2
+check "says how to trim" has "$C/stderr" "more than 5 stills"
+check "nothing painted" paints 0
+
+newcase "restyle: needs a look"
+printf 'source video' >"$C/clip.mp4"
+P="$T/path-media" run bash "$bin/subpowers" restyle "$C/clip.mp4" "$C/out/r.mp4"
+check "exit 2" exits 2
+check "asks for --prompt" has "$C/stderr" "needs --prompt"
+
+newcase "restyle: never trims (a trim is a cut; cuts go through the editing door)"
+printf 'source video' >"$C/clip.mp4"
+P="$T/path-media" run bash "$bin/subpowers" restyle "$C/clip.mp4" "$C/out/r.mp4" --prompt "ink" --start 2
+check "exit 2" exits 2
+check "says why" has "$C/stderr" "never trims"
+check "ffmpeg never ran" hasnt "$C/stub.log" '"ffmpeg"'
+
 echo
 echo "$pass passed, $fail failed"
 [[ $fail -eq 0 ]] && exit 0
