@@ -65,15 +65,32 @@ def d2(a, b) -> float:
 
 # ---- measuring -------------------------------------------------------------------------------
 
-def weighted_points(paths: list[str]):
+def weighted_points(paths: list[str], visible_only: bool = False):
     """Every still shrunk to about 256 px and cut to its 64 main colours (median cut), with pixel counts.
-    Each image weighs the same, however big it is."""
+    Each image weighs the same, however big it is. visible_only (layers): clear pixels are no colour at all,
+    and a half-clear pixel counts by its coverage, instead of everything sitting on white."""
     Image, _, _, ImageOps = need_pil()
     pts: dict[tuple, float] = {}
     for p in paths:
         try:
             with Image.open(p) as im:
                 im = ImageOps.exif_transpose(im)
+                if visible_only and (im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info)):
+                    im = im.convert("RGBA")
+                    im.thumbnail((256, 256))
+                    vis = [(px[:3], px[3] / 255.0) for px in getattr(im, "get_flattened_data", im.getdata)() if px[3] > 0]
+                    if not vis:
+                        say(f"skipping {p}: every pixel is clear")
+                        continue
+                    row = Image.new("RGB", (len(vis), 1))
+                    row.putdata([c for c, _ in vis])
+                    q = row.quantize(colors=64, method=Image.Quantize.MEDIANCUT)
+                    pal = q.getpalette()
+                    total = sum(a for _, a in vis) or 1.0
+                    for idx, (_, a) in zip(getattr(q, "get_flattened_data", q.getdata)(), vis):
+                        rgb = tuple(pal[idx * 3: idx * 3 + 3])
+                        pts[rgb] = pts.get(rgb, 0.0) + a / total
+                    continue
                 if im.mode in ("RGBA", "LA", "P"):
                     im = im.convert("RGBA")
                     bg = Image.new("RGBA", im.size, (255, 255, 255, 255))
@@ -265,7 +282,7 @@ def cmd_layer_plan(argv: list[str]) -> int:
     if len(argv) != 2:
         say("usage: palette layer-plan IMG N"); return 2
     n = int(argv[1])
-    colors = kmeans(weighted_points([argv[0]]), n)
+    colors = kmeans(weighted_points([argv[0]], visible_only=True), n)
     if not colors:
         say(f"could not read {argv[0]}"); return 1
     inks = [h for h, _ in colors]

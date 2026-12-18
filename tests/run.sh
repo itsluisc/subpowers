@@ -1004,6 +1004,18 @@ im.save(sys.argv[2])' "$C/design.png" "$C/clear.png"
 from PIL import Image
 for f in sys.argv[1:]:
     assert Image.open(f).convert("RGBA").getpixel((5, 5))[3] == 0, f' "$C"/out/clear/ink-0*.png
+  env -i HOME="$T" PATH="$P" python3 -c 'import sys
+from PIL import Image, ImageDraw
+im = Image.new("RGBA", (180, 180), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
+d.rectangle([10, 10, 60, 60], fill=(120, 20, 20, 255)); d.rectangle([70, 70, 120, 120], fill=(20, 40, 120, 255))
+d.rectangle([130, 130, 170, 170], fill=(20, 100, 40, 255)); im.save(sys.argv[1])' "$C/inks.png"
+  run bash "$bin/subpowers" layers "$C/inks.png" "$C/out/inks" --inks 3 --local
+  check "clear ground is not an ink: exit 0" exits 0
+  check "the three inks are the three real colours, no white" has "$C/out/inks/layers.prompt.txt" "inks \\(bottom to top, biggest first\\): #781414 #142878 #146428"
+  check "each real colour has its own layer" env -i HOME="$T" PATH="$P" python3 -c 'import sys
+from PIL import Image
+hits = [sum(1 for (x, y) in ((35, 35), (95, 95), (150, 150)) if Image.open(f).convert("RGBA").getpixel((x, y))[3]) for f in sys.argv[1:]]
+assert sorted(hits) == [1, 1, 1], hits' "$C"/out/inks/ink-0*.png
 else
   printf 'x' >"$C/design.png"
   run bash "$bin/subpowers" layers "$C/design.png" "$C/out/lay" --local
