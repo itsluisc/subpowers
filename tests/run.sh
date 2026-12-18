@@ -320,6 +320,28 @@ check "3 of 3 shots" has "$C/stderr" "3 of 3 shots painted"
 check "shot 3 was painted from shot 2" has "$C/out/board/shot-03.prompt.txt" "references: 1 .*shot-02"
 check "shot 1 has no previous shot" hasnt "$C/out/board/shot-01.prompt.txt" "references: 1 .*shot-"
 
+newcase "refs --kind style: a named look, painted as look only"
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], 800, 800)' "$stubs" "$C/look.png"
+run bash "$bin/subpowers" refs add ryan-gym-grade --kind style "$C/look.png"
+check "exit 0" exits 0
+check "the set is marked style" has "$C/home/.subpowers/refs/ryan-gym-grade/.kind" "^style$"
+run bash "$bin/subpowers" image "a kettlebell on a gym floor" "$C/out/kb.png" --refs ryan-gym-grade --painter chatgpt
+check "exit 0" exits 0
+check "the look is passed as a reference" has "$C/out/kb.prompt.txt" "references: 1"
+check "the painter is told to copy the look, never the subject" has "$C/out/kb.prompt.txt" "Never copy their subject"
+
+newcase "refs: a person set adds no style line"
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], 800, 800)' "$stubs" "$C/face.png"
+run bash "$bin/subpowers" refs add pat "$C/face.png"
+run bash "$bin/subpowers" image "pat at a desk" "$C/out/pat.png" --refs pat --painter chatgpt
+check "exit 0" exits 0
+check "no style line" hasnt "$C/out/pat.prompt.txt" "Never copy their subject"
+
+newcase "refs --kind style: at most 10 references"
+for i in $(seq 1 11); do python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import fakeimg; fakeimg.png(sys.argv[2], 64, 64)' "$stubs" "$C/s$i.png"; done
+run bash "$bin/subpowers" refs add big --kind style $(for i in $(seq 1 11); do printf '%s ' "$C/s$i.png"; done)
+check "exit 2" exits 2
+
 newcase "stopmotion --plan: your own frame list, no planner call"
 printf 'a boat at the left edge of a desk\nthe boat in the middle\n\nthe boat at the right edge\n' >"$C/plan.txt"
 P="$T/path-ff" run bash "$bin/subpowers" stopmotion "boat" "$C/out/boat.mp4" --plan "$C/plan.txt"

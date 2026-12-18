@@ -295,6 +295,8 @@ into_end() {  # into_end <media file> <kind> <prompt>
 # image or a video, it literally feels organic"): a frame of the client's own footage with the people taken out
 # (bin/set-plate) becomes one more reference, and the prompt is told to paint on that set. The people are removed
 # because painters borrow faces from every reference; to put a real person in the shot, add their own --refs.
+STYLE_SET_TEXT="Copy only the look of the style references: palette, light, grain, medium, texture and framing habits. Never copy their subject, people, faces, logos or text; the subject is the one this prompt names."
+ref_is_style() { [[ "$(cat "$HOME_DIR/refs/$1/.kind" 2>/dev/null)" == style ]]; }
 MATCH_SET_TEXT="Shot on the same set as the reference plate (the set photo with the people blurred out): same lighting direction, colour temperature and contrast, same colour palette, lens, depth of field and grain, so it looks filmed in that room by that camera. Ignore the blurred patch in the plate; never copy it and never invent a person from it."
 set_plate() {
   local dir="$HOME_DIR/plates"; mkdir -p "$dir"
@@ -326,6 +328,9 @@ case "$cmd" in
           [[ $# -ge 2 ]] || usage
           rf="$(ref_files "$2")" || exit 3
           while IFS= read -r f; do [[ -n "$f" ]] && args+=(--ref "$(small_ref "$f")"); done <<< "$rf"
+          if ref_is_style "$2"; then prompt="$prompt
+
+$STYLE_SET_TEXT"; fi
           shift 2 ;;
         --ref)
           [[ $# -ge 2 ]] || usage
@@ -782,10 +787,20 @@ for f in json.loads(sys.argv[1])["frames"]: print(" ".join(str(f).split()))' "$j
     sub="${1:-list}"; [[ $# -gt 0 ]] && shift
     case "$sub" in
       add)
-        [[ $# -ge 2 ]] || { say "usage: subpowers refs add NAME IMG..."; exit 2; }
+        [[ $# -ge 2 ]] || { say "usage: subpowers refs add NAME [--kind person|style] IMG..."; exit 2; }
         name="$1"; shift; valid_ref_name "$name" || exit 2
+        kind=""; imgs=()
+        while [[ $# -gt 0 ]]; do
+          case "$1" in
+            --kind) [[ $# -ge 2 && ( "$2" == person || "$2" == style ) ]] || { say "--kind person|style"; exit 2; }; kind="$2"; shift 2 ;;
+            *) imgs+=("$1"); shift ;;
+          esac
+        done
+        [[ ${#imgs[@]} -ge 1 ]] || { say "usage: subpowers refs add NAME [--kind person|style] IMG..."; exit 2; }
+        [[ ${#imgs[@]} -le 10 || "$kind" != style ]] || { say "a style set takes at most 10 references"; exit 2; }
         dir="$HOME_DIR/refs/$name"; mkdir -p "$dir"
-        for img in "$@"; do
+        [[ -n "$kind" ]] && printf '%s\n' "$kind" > "$dir/.kind"
+        for img in "${imgs[@]}"; do
           [[ -f "$img" ]] || { say "missing: $img"; continue; }
           base="$(basename "$img")"; ext="$(printf '%s' "${base##*.}" | tr '[:upper:]' '[:lower:]')"
           if [[ "$ext" == heic || "$ext" == heif ]] && command -v sips >/dev/null 2>&1; then
