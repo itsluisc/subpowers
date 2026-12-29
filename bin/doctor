@@ -41,7 +41,7 @@ warn() { printf '  WARN  %s\n' "$1"; }
 info() { printf '  INFO  %s\n' "$1"; }
 fail() { printf '  FAIL  %s\n' "$1"; }
 off()  { printf '  OFF   %s\n' "$1"; }
-ready=()
+ready=(); recheck=()
 
 echo "subpowers doctor ($skill)"
 if command -v python3 >/dev/null 2>&1; then pass "python3: $(python3 --version 2>&1)"
@@ -132,7 +132,7 @@ print((msg or "no answer before the timeout").split(", url:")[0][:160])' 2>/dev/
   [[ -n "$cg_ok" ]] && ready+=(chatgpt)
 fi
 
-echo "Antigravity painter (Google Nano Banana 2, your Google AI plan)"
+echo "Antigravity painter (Google's image model, your Google AI plan)"
 AGY="$(command -v agy 2>/dev/null || true)"; [[ -z "$AGY" && -x "$HOME/.local/bin/agy" ]] && AGY="$HOME/.local/bin/agy"
 if [[ -z "$AGY" ]]; then
   off "Antigravity CLI not installed -> curl -fsSL https://antigravity.google/cli/install.sh | bash   then run agy once"
@@ -140,21 +140,29 @@ else
   pass "agy: $("$AGY" --version 2>/dev/null | head -n 1) at $AGY"
   models="$("$AGY" models 2>&1 || true)"
   if grep -qE '^gemini-[0-9]' <<<"$models"; then
-    # The helper antigravity-image will pick: newest gemini-X-flash at AGY_IMAGE_EFFORT.
+    # The helper antigravity-image will pick: newest gemini-X-flash at AGY_IMAGE_EFFORT,
+    # or newest gemini-X-hydrogen when agy lists no flash ids (agy 1.6).
     effort="${AGY_IMAGE_EFFORT:-high}"
     if [[ -n "${AGY_IMAGE_DRIVERS:-}" ]]; then helper="${AGY_IMAGE_DRIVERS%%:*}"
     else helper="$(python3 -c '
 import re, sys
-effort, found = sys.argv[1], {}
+effort, found = sys.argv[1], {"flash": {}, "hydrogen": {}}
 for line in sys.stdin:
-    m = re.match(r"(gemini-(\d+(?:\.\d+)*)-flash-(low|medium|high))\s", line)
-    if m: found.setdefault(tuple(int(x) for x in m.group(2).split(".")), {})[m.group(3)] = m.group(1)
+    m = re.match(r"(gemini-(\d+(?:\.\d+)*)-(flash|hydrogen)-(low|medium|high))\s", line)
+    if m: found[m.group(3)].setdefault(tuple(int(x) for x in m.group(2).split(".")), {})[m.group(4)] = m.group(1)
+found = found["flash"] or found["hydrogen"]
 if found:
     v = found[max(found)]; print(v.get(effort) or v.get("high") or next(iter(v.values())))
 ' "$effort" <<<"$models" 2>/dev/null)"; fi
     pass "logged in (helper model: ${helper:-agy default}, effort ${effort})"
-    info "painter = Google's image model, chosen by Google on every call (Nano Banana 2 as of 2026-09)"
-    ready+=(antigravity)
+    info "painter = Google's image model, chosen by Google on every call; each receipt names it (gemini-nano-banana-3 seen 2026-12)"
+    broken="${SUBPOWERS_HOME:-$HOME/.subpowers}/broken-antigravity"
+    if [[ -s "$broken" ]]; then
+      fail "last paint failed ($(head -n 1 "$broken")) -> subpowers doctor --smoke paints one test image; if that fails too, agy changed how it paints: run subpowers canary and report it"
+      recheck+=(antigravity)
+    else
+      ready+=(antigravity)
+    fi
   else
     fail "agy is installed but not logged in -> run agy once in a terminal and sign in"
   fi
@@ -250,11 +258,12 @@ else
 fi
 
 if [[ -n "$smoke" ]]; then
-  for p in ${ready[@]+"${ready[@]}"}; do
+  for p in ${ready[@]+"${ready[@]}"} ${recheck[@]+"${recheck[@]}"}; do
     out="${TMPDIR:-/tmp}/subpowers-smoke-$p.png"
     echo "  ....  $p: making one test image"
     if got="$(bash "$here/${p}-image" "a red ceramic coffee mug on a white table, soft window light, product photo, no text" "$out")"; then
       pass "$p smoke image: $got (receipt: ${got%.*}.prompt.txt)"
+      case " ${recheck[*]+${recheck[*]}} " in *" $p "*) ready+=("$p") ;; esac   # it painted again
     else
       fail "$p smoke image failed (see the error above)"
     fi

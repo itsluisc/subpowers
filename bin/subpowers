@@ -1243,6 +1243,8 @@ for p in (json.loads(sys.argv[1]).get("ref_images") or [])[:1]: print(p)' "$cjso
     echo "# Local CLI inventory (installation only; accounts not checked)"
     for entry in chatgpt:codex antigravity:agy grok:grok; do
       state=missing; command -v "${entry#*:}" >/dev/null && state=installed
+      # A painter leaves this note when its CLI answers but can no longer paint; a good paint removes it.
+      if [[ -s "$HOME_DIR/broken-${entry%:*}" ]]; then state="$state  (last paint failed: $(head -n 1 "$HOME_DIR/broken-${entry%:*}"); recheck: subpowers doctor --smoke)"; fi
       printf 'image  %-12s %s\n' "${entry%:*}" "$state"
     done
     echo "# Paid / Creator Tools (opt-in, spend plan credits or paid quota)"

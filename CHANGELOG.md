@@ -14,9 +14,18 @@ One line per change, with the why. Newest first.
 - `subpowers palette IMG... --save NAME` measures a hex palette from reference stills (k-means, biggest colour first, swatch beside it); `image --palette NAME|"#hex,..."` appends only the hex list. Why: painters follow hex codes, not colour words; from Luis's saved references (U05).
 - `subpowers angles` (alias `chain`): one photo in, a B-roll pack of camera angles out. A subscription plans N setups that change only the camera; each shot is painted from the one before plus the photo (`--anchor`: all from shot 1; `--plan`: your own list). Why: Luis, 2026-12-18, from ohneis652's chain reference loop: "Hell yes", for B-roll packs in his reels.
 - `storyboard --chain`: shots painted in order, each from the one before, so people and place hold across a sequence.
+- A failed-paint note for the Google painter. When agy answers but never reaches its image tool, the painter writes one line to `~/.subpowers/broken-antigravity`. `doctor` then shows FAIL and leaves the painter out of READY, `powers` shows the note, `doctor --smoke` rechecks it, and a good paint removes it. Why: agy moved its image tool twice (1.2.16, then 1.6) and doctor kept saying READY.
+- When the helper calls `generate_image` more than once, the warning and the receipt also count the images saved. Two calls and one image is a retry after a failed call; two and two is a second paint.
+- Tests for the Linux file login (it had none) and for agy 1.6's model list: 37 new checks.
 
 ### Changed
 - The stop-motion encoder is one shared function (`encode_clip`) used by `stopmotion` and `restyle`; same ffmpeg call as before.
+
+### Fixed
+- The Google painter could leave its copy of a Linux file login in a kept work folder (`AGY_IMAGE_KEEP_WORKDIR=1`, or a painted-but-not-delivered exit 5). A second exit trap replaced the one that deletes the copy. Every exit deletes it now.
+- `subpowers doctor` named "agy default" as the Google helper on agy 1.6, which lists no `gemini-X-flash` ids. It now names the `gemini-X-hydrogen` helper the painter really picks, and it stopped dating the painter to Nano Banana 2.
+- `subpowers canary` called agy 1.6 drift for the same reason. The contract accepts flash or hydrogen helper ids.
+- A full Google image model (a 503 inside a SUCCESS answer) says `busy (capacity)` instead of guessing the tool was never called.
 
 ## [0.5.1] - 2026-12-11
 

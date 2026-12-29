@@ -177,7 +177,15 @@ chmod 700 "$shim/open"
 log="$root/agy.jsonl"; err="$root/agy.err"
 # Failure logs remain useful, copied credentials do not. Never retain the token
 # in kept troubleshooting directories, including failed model-list probes.
-trap 'rm -f "$profile/antigravity-cli/antigravity-oauth-token"' EXIT
+drop_login() { rm -f "$profile/antigravity-cli/antigravity-oauth-token"; }
+trap drop_login EXIT
+# One line for doctor and powers when agy answers but can no longer reach its image
+# tool (agy moved it in 1.2.16 and again by 1.6). A good paint removes it.
+health="${SUBPOWERS_HOME:-$HOME/.subpowers}/broken-antigravity"
+note_broken() {
+  { mkdir -p "$(dirname "$health")" && printf '%s, agy %s: %s\n' "$(date +%F)" \
+      "$("$AGY" --version 2>/dev/null | head -n 1)" "$1" >"$health"; } 2>/dev/null || true
+}
 
 agy_env() {
   env -u GEMINI_API_KEY -u GOOGLE_API_KEY -u GOOGLE_GENAI_USE_VERTEXAI \
@@ -297,6 +305,7 @@ if [[ -z "$ok" ]]; then
   if grep -qiE 'unknown tool.*generate_image|generate_image.*unavailable' "$log" "$err"; then
     echo "$me: native AGY generate_image is unavailable in this CLI, and the image-generator subagent did not paint either (agy changed its image path again?). Skip-permissions cannot register it." >&2
     echo "$me: optional unofficial fallback: AGY_IMAGE_TRANSPORT=cliproxy (requires an already configured loopback OAuth proxy; check provider terms)." >&2
+    note_broken "agy has no generate_image tool the helper or its subagent can call"
   fi
   echo "$me: agy run failed (rc=$rc). Tail:" >&2
   tail -n 15 "$log" "$err" >&2
@@ -334,10 +343,10 @@ for tf in sorted(glob.glob(os.path.join(cli, "brain", "*", ".system_generated", 
             u = md.get("uri", "")
             if str(md.get("mime_type", "")).startswith("image/") and u.startswith("file://"):
                 media.append(u[7:])
-saved = next((p for p in reversed(media) if os.path.isfile(p)), "")
-if not saved:
-    imgs = [p for p in glob.glob(os.path.join(cli, "brain", "*", "*")) if p.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))]
-    if imgs: saved = max(imgs, key=os.path.getmtime)
+found = [p for p in dict.fromkeys(media) if os.path.isfile(p)]
+if not found:
+    found = sorted((p for p in glob.glob(os.path.join(cli, "brain", "*", "*")) if p.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))), key=os.path.getmtime)
+saved = found[-1] if found else ""
 # The step record in the conversation store carries model_name as a
 # length-prefixed protobuf string; read it back exactly, never by pattern alone.
 models = []
@@ -351,13 +360,13 @@ for db in sorted(glob.glob(os.path.join(cli, "conversations", "*.db"))):
         name = blob[s:s + n].decode("ascii", "replace") if 8 <= n <= 80 else m.group().decode()
         if re.fullmatch(r"gemini-[0-9a-z.\-]+", name) and name not in models: models.append(name)
 last = calls[-1] if calls else {}
-print(json.dumps({"cid": cid, "calls": len(calls), "saved": saved, "tool_s": tool_s,
+print(json.dumps({"cid": cid, "calls": len(calls), "saved": saved, "saved_n": len(found), "tool_s": tool_s,
                   "passed_prompt": last.get("Prompt", ""), "passed_aspect": last.get("AspectRatio", ""),
                   "passed_refs": last.get("ImagePaths", []), "models": models, "response": response.strip()}))
 PY
 )"
 field() { python3 -c 'import json,sys;v=json.loads(sys.argv[1])[sys.argv[2]];print(", ".join(v) if isinstance(v,list) else v)' "$meta" "$1"; }
-cid="$(field cid)"; calls="$(field calls)"; img="$(field saved)"; tool_s="$(field tool_s)"
+cid="$(field cid)"; calls="$(field calls)"; img="$(field saved)"; tool_s="$(field tool_s)"; saved_n="$(field saved_n)"
 passed_prompt="$(field passed_prompt)"; passed_aspect="$(field passed_aspect)"
 passed_refs="$(field passed_refs)"; painter_ids="$(field models)"
 
@@ -370,6 +379,18 @@ if [[ -z "$img" || ! -f "$img" ]]; then
     echo "(workdir kept: $root)" >&2
     exit 1
   fi
+  # Google's image model can be full while the helper still reports SUCCESS (503, seen 2026-12-28).
+  if grep -qiE "no capacity available|503 service unavailable|\\(code 503\\)" "$log" \
+       "$profile"/antigravity-cli/brain/*/.system_generated/logs/transcript_full.jsonl 2>/dev/null; then
+    echo "$me: busy (capacity): Google's image model has no room right now (503). Busy is not broken: try again in a minute, another painter, or --painter auto." >&2
+    echo "(workdir kept: $root)" >&2
+    exit 1
+  fi
+  # No tool call and the helper says the tool is not there: agy moved it again. A helper that
+  # only declined the prompt names no missing tool, so one refusal never marks the painter.
+  if [[ "$calls" == "0" ]] && grep -qiE "(generate_image|image[- ]generator|image tool)[^.]{0,120}(not available|unavailable|unknown|not (in|part of|exposed|registered)|no longer|missing)|unknown tool" "$log"; then
+    note_broken "the helper answered but never reached the image tool"
+  fi
   echo "$me: native AGY did not deliver an image; a text SUCCESS is not image success." >&2
   echo "$me: agy finished but no generate_image output was found (tool calls seen: ${calls}). The tool may not have been called." >&2
   tail -n 10 "$log" >&2; echo "(workdir kept: $root)" >&2
@@ -377,12 +398,13 @@ if [[ -z "$img" || ! -f "$img" ]]; then
 fi
 # The plan has paid for this image: any failure from here on is a delivery failure,
 # exit 5, so bin/subpowers never paints it again on another plan.
-delivery_failed() { local rc=$?; (( rc == 0 )) && return 0; echo "$me: painted but not delivered (exit $rc); the painted file: $img" >&2; exit 5; }
+delivery_failed() { local rc=$?; drop_login; (( rc == 0 )) && return 0; echo "$me: painted but not delivered (exit $rc); the painted file: $img" >&2; exit 5; }
 trap delivery_failed EXIT
 if [[ "$calls" == "0" ]]; then
   echo "$me: WARNING no generate_image call in the transcript; this file may not come from the image model." >&2
 elif [[ "$calls" != "1" ]]; then
-  echo "$me: WARNING the driver called generate_image ${calls} times; delivering the last image." >&2
+  # Calls against saved images tells a retry after a failed call (2 and 1) from a second paint (2 and 2).
+  echo "$me: WARNING the driver called generate_image ${calls} times and saved ${saved_n} image(s); delivering the last image." >&2
 fi
 if (( n > 0 )) && [[ -z "$passed_refs" ]]; then
   echo "$me: WARNING ${n} reference(s) given but the tool call carried no ImagePaths." >&2
@@ -487,7 +509,7 @@ fi
   echo "  driver model: ${used} (chain: ${chain}; effort ${effort})"
   echo "  image model: ${painter}"
   echo "  C2PA: ${c2pa}"
-  echo "  generate_image calls: ${calls}; tool time: ${tool_s:+${tool_s}s}${tool_s:-n/a (ran inside the image-generator subagent)}; door wall: ${wall}s"
+  echo "  generate_image calls: ${calls}; images saved: ${saved_n}; tool time: ${tool_s:+${tool_s}s}${tool_s:-n/a (ran inside the image-generator subagent)}; door wall: ${wall}s"
   echo "  aspect requested: ${aspect}; aspect passed: ${passed_aspect:-<default 1:1>}"
   echo "  references: ${n}${refs[0]+ ($(printf '%s ' "${refs[@]}"))}; passed ImagePaths: ${passed_refs:-none}"
   echo "  requested size: ${size:-model choice}"
@@ -501,6 +523,7 @@ fi
 } > "${stem}.prompt.txt" || exit 5   # bash 3.2 does not stop on a failed redirect of a { } group
 
 echo "$me: painted by ${painter_ids:-server-chosen model}; driver=${used}; refs=${n}; ${dims}; ${wall}s" >&2
+rm -f "$health" 2>/dev/null || true   # it painted: any earlier failed-paint note is stale
 if [[ -z "${AGY_IMAGE_KEEP_WORKDIR:-}" ]]; then
   rm -rf "$root" 2>/dev/null || true   # only the temp profile this run created
 else

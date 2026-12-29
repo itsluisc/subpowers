@@ -751,6 +751,7 @@ check "exit 1" exits 1
 check "says dry (quota)" has "$C/stderr" "dry \\(quota\\)"
 check "says when it resets" has "$C/stderr" "resets in 3h57m27s"
 check "no never-called guess" hasnt "$C/stderr" "may not have been called"
+check "dry is not broken: no note" test ! -e "$C/home/.subpowers/broken-antigravity"
 newcase "grok: the CLI usage balance is empty"
 run STUB_GROK_BALANCE=1 bash "$bin/grok-image" "a red mug" "$C/out/mug.png" --size 1024x1024
 check "exit 1" exits 1
@@ -760,6 +761,77 @@ check "no policy-refusal guess" hasnt "$C/stderr" "policy refusal"
 newcase "auto: an empty plan hands off to the next painter"
 run STUB_AGY_IMAGE_QUOTA=1 STUB_GROK_BALANCE=1 bash "$bin/subpowers" image "a red mug" "$C/out/mug.png" --painter auto
 check "exit 0" exits 0
+
+echo "== Google's painter on agy 1.6: busy, broken, Linux logins"
+newcase "antigravity: agy 1.6 lists no flash helpers; painter, doctor and canary agree on hydrogen"
+run STUB_AGY_HYDROGEN=1 bash "$bin/antigravity-image" "a red mug" "$C/out/mug.png" --size 1024x1024
+check "exit 0" exits 0
+check "receipt names the hydrogen helper" has "$C/out/mug.prompt.txt" "driver model: gemini-4-hydrogen-high"
+run STUB_AGY_HYDROGEN=1 bash "$bin/doctor"
+check "doctor names the helper the painter picks" has "$C/stdout" "helper model: gemini-4-hydrogen-high"
+check "doctor no longer dates the painter to 2026-09" hasnt "$C/stdout" "Nano Banana 2"
+run STUB_AGY_HYDROGEN=1 python3 "$bin/canary"
+check "canary: the 1.6 model list is not drift" has "$C/stdout" "agy +1\\.2\\.11 +9/9 +OK"
+
+newcase "antigravity: a Linux file login reaches the isolated profile"
+mkdir -p "$C/home/.gemini/antigravity-cli"; printf 'token\n' >"$C/home/.gemini/antigravity-cli/antigravity-oauth-token"
+run STUB_AGY_FILE_TOKEN=1 bash "$bin/antigravity-image" "a red mug" "$C/out/mug.png" --size 1024x1024
+check "exit 0" exits 0
+check "one paint" paints 1 agy
+check "the login file is untouched" has "$C/home/.gemini/antigravity-cli/antigravity-oauth-token" "token"
+newcase "antigravity: a kept workdir never keeps the copied login"
+mkdir -p "$C/home/.gemini/antigravity-cli"; printf 'token\n' >"$C/home/.gemini/antigravity-cli/antigravity-oauth-token"
+run STUB_AGY_FILE_TOKEN=1 AGY_IMAGE_KEEP_WORKDIR=1 bash "$bin/antigravity-image" "a red mug" "$C/out/mug.png" --size 1024x1024
+check "exit 0" exits 0
+check "workdir kept" has "$C/stderr" "workdir kept"
+check "no login copy in it" test -z "$(find "$C/tmp" -name antigravity-oauth-token 2>/dev/null)"
+newcase "antigravity: no login file on Linux names the fix"
+run STUB_AGY_FILE_TOKEN=1 bash "$bin/antigravity-image" "a red mug" "$C/out/mug.png" --size 1024x1024
+check "exit 3" exits 3
+check "tells you to sign in" has "$C/stderr" "not logged in"
+
+newcase "antigravity: a full image model is busy, not broken"
+run STUB_AGY_IMAGE_BUSY=1 bash "$bin/antigravity-image" "a red mug" "$C/out/mug.png" --size 1024x1024
+check "exit 1" exits 1
+check "says busy (capacity)" has "$C/stderr" "busy \\(capacity\\)"
+check "no never-called guess" hasnt "$C/stderr" "may not have been called"
+check "no note" test ! -e "$C/home/.subpowers/broken-antigravity"
+
+newcase "antigravity: a helper that never reaches the image tool is noted; doctor and powers say so"
+run STUB_AGY_NO_TOOL=1 bash "$bin/antigravity-image" "a red mug" "$C/out/mug.png" --size 1024x1024
+check "exit 1" exits 1
+check "note written" has "$C/home/.subpowers/broken-antigravity" "never reached the image tool"
+run bash "$bin/subpowers" powers
+check "powers names the failed paint" has "$C/stdout" "antigravity +installed .*last paint failed"
+run bash "$bin/doctor"
+check "doctor FAIL" has "$C/stdout" "FAIL +last paint failed"
+check "antigravity left out of READY" hasnt "$C/stdout" "READY: .*antigravity"
+check "the other painters stay ready" has "$C/stdout" "READY: .*chatgpt"
+run bash "$bin/antigravity-image" "a red mug" "$C/out/mug.png" --size 1024x1024
+check "a good paint" exits 0
+check "clears the note" test ! -e "$C/home/.subpowers/broken-antigravity"
+newcase "antigravity: a helper that only declines the prompt is not noted as broken"
+run STUB_AGY_NO_TOOL="I can't help with creating that image." bash "$bin/antigravity-image" "a red mug" "$C/out/mug.png" --size 1024x1024
+check "exit 1" exits 1
+check "no note" test ! -e "$C/home/.subpowers/broken-antigravity"
+newcase "doctor: --smoke rechecks a painter with a failed-paint note"
+mkdir -p "$C/home/.subpowers"
+echo "2026-12-28, agy 1.6.5: the helper answered but never reached the image tool" >"$C/home/.subpowers/broken-antigravity"
+run bash "$bin/doctor" --smoke
+check "smoke image PASS" has "$C/stdout" "PASS +antigravity smoke image"
+check "back in READY" has "$C/stdout" "READY: .*antigravity"
+check "note cleared" test ! -e "$C/home/.subpowers/broken-antigravity"
+newcase "auto: a helper that never paints hands off to the next painter"
+run STUB_CODEX_LOGGED_OUT=1 STUB_AGY_NO_TOOL=1 bash "$bin/subpowers" image "a red mug" "$C/out/mug.png" --painter auto
+check "exit 0" exits 0
+check "grok painted" paints 1 grok
+check "says it moved on" has "$C/stderr" "antigravity failed \\(exit 1\\); trying the next painter"
+
+newcase "antigravity: two tool calls and one image are both counted"
+run STUB_AGY_RETRIED_CALL=1 bash "$bin/antigravity-image" "a red mug" "$C/out/mug.png" --size 1024x1024
+check "exit 0" exits 0
+check "the warning counts calls and saved images" has "$C/stderr" "called generate_image 2 times and saved 1 image"
+check "so does the receipt" has "$C/out/mug.prompt.txt" "generate_image calls: 2; images saved: 1"
 
 echo "== bad input gets a plain answer"
 printf 'a wide shot\n' >"$T/shots.txt"

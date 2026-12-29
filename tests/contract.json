@@ -42,7 +42,7 @@
         { "id": "flag---print-timeout",    "probe": ["--help"], "flag": "--print-timeout",             "used_by": "bin/antigravity-image", "why": "AGY_IMAGE_TIMEOUT is passed as --print-timeout <N>s" },
         { "id": "flag---output-format",    "probe": ["--help"], "flag": "--output-format",             "used_by": "bin/antigravity-image", "why": "the painter parses the stream-json events" },
         { "id": "output-format-stream-json", "probe": ["--help"], "string": "stream-json",             "used_by": "bin/antigravity-image", "why": "the --output-format value the painter passes" },
-        { "id": "models-gemini-flash",     "probe": ["models"], "regex": "(?m)^gemini-[0-9.]+-flash-(low|medium|high)\\b", "used_by": "bin/antigravity-image, bin/doctor, bin/subpowers", "why": "the driver chain is picked from gemini-X-flash-(low|medium|high) lines" }
+        { "id": "models-gemini-flash",     "probe": ["models"], "regex": "(?m)^gemini-[0-9.]+-(flash|hydrogen)-(low|medium|high)\\b", "used_by": "bin/antigravity-image, bin/doctor, bin/subpowers", "why": "the driver chain is picked from gemini-X-flash-(low|medium|high) lines, or gemini-X-hydrogen ones when agy lists no flash (agy 1.6)" }
       ]
     },
     "grok": {

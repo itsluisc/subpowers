@@ -47,6 +47,11 @@ elif cmd[:1] == ["models"]:
     if os.environ.get("STUB_AGY_LOGGED_OUT"):
         print("Please sign in: run agy")
         sys.exit(1)
+    # Linux agy keeps its login as a file inside the profile (macOS uses the Keychain).
+    if os.environ.get("STUB_AGY_FILE_TOKEN") and not os.path.exists(
+            os.path.join(profile, "antigravity-cli", "antigravity-oauth-token")):
+        print("Error: Please sign in to view available models.")
+        sys.exit(1)
     fails = int(os.environ.get("STUB_AGY_MODELS_FAIL", "0"))  # the first N lookups fail, like a network blip
     if fails:
         count = os.path.join(os.path.expanduser("~"), ".stub-agy-models-calls")
@@ -57,10 +62,20 @@ elif cmd[:1] == ["models"]:
             print("Fetching available models...\nError: failed to fetch models (network unreachable)")
             sys.exit(1)
     print("Fetching available models...")
-    for v in ("3.8", "3.7"):
+    if os.environ.get("STUB_AGY_HYDROGEN"):  # agy 1.6.5 (real 2026-12-28): no gemini-X-flash ids left
+        for fam in ("neon", "carbon"):
+            for e in ("high", "medium", "low"):
+                print(f"gemini-4-{fam}-{e}\tGemini {fam.title()} ({e.title()})")
         for e in ("high", "medium", "low"):
-            print(f"gemini-{v}-flash-{e}\tGemini {v} Flash ({e.title()})")
-    print("gemini-3.1-pro-high\tGemini 3.1 Pro (High)")
+            print(f"gemini-helium-{e}\tGemini Helium ({e.title()})")
+        for e in ("high", "xhigh", "medium", "low"):
+            print(f"gemini-4-hydrogen-{e}\tGemini Hydrogen ({e.title()})")
+        print("gemini-pro-orchestrator\tOrchestrator (Carbon)")
+    else:
+        for v in ("3.8", "3.7"):
+            for e in ("high", "medium", "low"):
+                print(f"gemini-{v}-flash-{e}\tGemini {v} Flash ({e.title()})")
+        print("gemini-3.1-pro-high\tGemini 3.1 Pro (High)")
     _stub.chatty()
 elif "-p" in cmd and _stub.arg("--output-format") == "text":  # a text-only call (bin/think)
     if os.environ.get("STUB_THINK_FAIL"):
@@ -89,14 +104,33 @@ elif "-p" in cmd:
         print(json.dumps({"result": {"conversation_id": cid, "status": "SUCCESS",
                                      "response": "The image generation request failed because the quota is exhausted."}}))
         sys.exit(0)
+    if os.environ.get("STUB_AGY_NO_TOOL"):  # the helper answers in text and never reaches the image tool (real 2026-12-28, agy 1.6.5)
+        print(json.dumps({"init": {"conversation_id": cid}}))
+        said = os.environ["STUB_AGY_NO_TOOL"]  # "1" = the tool is gone; any other text = what the helper says instead
+        print(json.dumps({"result": {"conversation_id": cid, "status": "SUCCESS", "response": said if said != "1" else
+                                     "I could not create the image: the generate_image tool is not available in this session's toolset."}}))
+        sys.exit(0)
     brain = os.path.join(profile, "antigravity-cli", "brain", cid)
     os.makedirs(os.path.join(brain, ".system_generated", "logs"), exist_ok=True)
+    if os.environ.get("STUB_AGY_IMAGE_BUSY"):  # the tool is called, Google's image model is full (real 2026-12-28)
+        busy = ("failed to generate content: 503 Service Unavailable, body: {\"error\": {\"code\": 503, \"message\": "
+                "\"No capacity available for model gemini-nano-banana-3 on the server\", \"status\": \"UNAVAILABLE\"}}")
+        with open(os.path.join(brain, ".system_generated", "logs", "transcript_full.jsonl"), "w") as f:
+            f.write(json.dumps({"tool_calls": [{"name": "generate_image", "args": {"Prompt": "x", "AspectRatio": aspect}}]}) + "\n")
+            f.write(json.dumps({"tool_error": busy}) + "\n")
+        print(json.dumps({"init": {"conversation_id": cid}}))
+        print(json.dumps({"result": {"conversation_id": cid, "status": "SUCCESS",
+                                     "response": "The image-generator subagent could not paint: the image model had no capacity."}}))
+        sys.exit(0)
     w, h = _stub.DIMS[aspect]
     saved = os.path.join(brain, f"door_image_{int(time.time())}.jpg")
     fakeimg.jpeg(saved, w, h, b"c2pa Google C2PA Core Generator Library Created by Google Generative AI")
     _stub.painted("agy", saved)
     prompt = re.search(r"PROMPT: (.*?)\n\nRequirements:", task, re.S).group(1)
     with open(os.path.join(brain, ".system_generated", "logs", "transcript_full.jsonl"), "w") as f:
+        if os.environ.get("STUB_AGY_RETRIED_CALL"):  # a first call that failed, then the one that painted
+            f.write(json.dumps({"tool_calls": [{"name": "generate_image", "args": {
+                "Prompt": prompt, "AspectRatio": aspect, "ImageName": "door_image", "ImagePaths": refs}}]}) + "\n")
         f.write(json.dumps({"tool_calls": [{"name": "generate_image", "args": {
             "Prompt": prompt, "AspectRatio": aspect, "ImageName": "door_image", "ImagePaths": refs}}]}) + "\n")
         f.write(json.dumps({"media": [{"mime_type": "image/jpeg", "uri": "file://" + saved}]}) + "\n")
